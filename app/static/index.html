@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="MediQwen 医疗领域对话系统，支持本地小模型与服务器大模型切换。"
+    />
+    <title>MediQwen 医疗对话</title>
+    <link rel="stylesheet" href="/static/styles.css?v=20261117-3" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+      <aside class="sidebar" id="sidebar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span></span><span></span>
+          </div>
+          <div>
+            <strong>MediQwen</strong>
+            <small>医疗对话工作台</small>
+          </div>
+        </div>
+
+        <button class="new-chat-button" id="newChatButton" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 5v14M5 12h14"></path>
+          </svg>
+          新建对话
+        </button>
+
+        <div class="history-heading">最近对话</div>
+        <nav class="conversation-list" id="conversationList" aria-label="对话历史"></nav>
+
+        <div class="sidebar-footer">
+          <button class="footer-action" id="settingsButton" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"></path>
+              <path d="M19 13.5v-3l-2-.7a7 7 0 0 0-.7-1.7l.9-1.9-2.1-2.1-1.9.9a7 7 0 0 0-1.7-.7l-.7-2h-3l-.7 2a7 7 0 0 0-1.7.7l-1.9-.9-2.1 2.1.9 1.9a7 7 0 0 0-.7 1.7l-2 .7v3l2 .7a7 7 0 0 0 .7 1.7l-.9 1.9 2.1 2.1 1.9-.9a7 7 0 0 0 1.7.7l.7 2h3l.7-2a7 7 0 0 0 1.7-.7l1.9.9 2.1-2.1-.9-1.9a7 7 0 0 0 .7-1.7l2-.7Z"></path>
+            </svg>
+            对话设置
+          </button>
+          <div class="privacy-note">
+            <span class="privacy-dot"></span>
+            对话仅保存在当前浏览器
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-panel">
+        <header class="topbar">
+          <button
+            class="icon-button menu-button"
+            id="menuButton"
+            type="button"
+            aria-label="打开侧边栏"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16"></path>
+            </svg>
+          </button>
+          <div class="topbar-title">
+            <span class="eyebrow">当前会话</span>
+            <h1 id="conversationTitle">新的健康咨询</h1>
+          </div>
+          <div class="topbar-actions">
+            <label class="model-picker" for="modelSelect">
+              <span class="model-status-dot" id="modelStatusDot"></span>
+              <select id="modelSelect" aria-label="选择模型"></select>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m8 10 4 4 4-4"></path>
+              </svg>
+            </label>
+            <button
+              class="icon-button"
+              id="deleteChatButton"
+              type="button"
+              aria-label="删除当前对话"
+              title="删除当前对话"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"></path>
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="safety-banner" id="safetyBanner">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3 3.5 19h17L12 3Z"></path>
+            <path d="M12 9v4M12 16.5v.1"></path>
+          </svg>
+          <p>
+            本系统提供健康信息参考，不能替代医生诊断。若出现胸痛、呼吸困难、意识障碍等急症，请立即拨打 120。
+          </p>
+          <button id="dismissBanner" type="button" aria-label="关闭提示">×</button>
+        </div>
+
+        <section class="chat-scroll" id="chatScroll" aria-live="polite">
+          <div class="empty-state" id="emptyState">
+            <div class="hero-cross" aria-hidden="true">
+              <span></span><span></span>
+            </div>
+            <p class="hero-kicker">MEDICAL ASSISTANT</p>
+            <h2>把健康问题说清楚，<br />我们一起理一理。</h2>
+            <p class="hero-copy">
+              我可以帮助解释症状、检查指标、用药常识和就医方向。信息越具体，回答越有针对性。
+            </p>
+            <div class="suggestion-grid">
+              <button type="button" data-prompt="最近总是头晕，可能有哪些常见原因？我应该观察哪些伴随症状？">
+                <span>症状梳理</span>
+                总是头晕，应该注意什么？
+              </button>
+              <button type="button" data-prompt="体检报告上显示低密度脂蛋白偏高，这个指标意味着什么？">
+                <span>指标解读</span>
+                低密度脂蛋白偏高说明什么？
+              </button>
+              <button type="button" data-prompt="服用降压药期间，日常饮食和监测需要注意哪些事情？">
+                <span>用药常识</span>
+                吃降压药要注意什么？
+              </button>
+              <button type="button" data-prompt="最近睡不好，如何判断是短期失眠还是需要就医？">
+                <span>就医判断</span>
+                睡不好，什么时候该就医？
+              </button>
+            </div>
+          </div>
+          <div class="message-list" id="messageList"></div>
+        </section>
+
+        <footer class="composer-area">
+          <form class="composer" id="chatForm">
+            <textarea
+              id="messageInput"
+              rows="1"
+              maxlength="12000"
+              placeholder="描述你的症状、持续时间或想了解的健康问题…"
+              aria-label="输入健康问题"
+              autocomplete="off"
+            ></textarea>
+            <div class="composer-toolbar">
+              <span class="composer-hint">Enter 发送 · Shift + Enter 换行</span>
+              <button class="send-button" id="sendButton" type="submit" aria-label="发送消息">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m5 12 14-7-5 14-2-6-7-1Z"></path>
+                </svg>
+              </button>
+            </div>
+          </form>
+          <p class="generation-note" id="generationNote">
+            首次回复需要加载模型，本地模型可能需要几十秒。
+          </p>
+        </footer>
+      </main>
+    </div>
+
+    <dialog class="settings-dialog" id="settingsDialog">
+      <form method="dialog">
+        <div class="dialog-heading">
+          <div>
+            <p class="eyebrow">GENERATION SETTINGS</p>
+            <h2>生成参数</h2>
+          </div>
+          <button class="dialog-close" value="cancel" aria-label="关闭">×</button>
+        </div>
+
+        <label class="range-field" for="temperatureRange">
+          <span>
+            回答温度
+            <output id="temperatureValue">0.3</output>
+          </span>
+          <input id="temperatureRange" type="range" min="0" max="1.5" step="0.1" value="0.3" />
+          <small>数值越低越稳定、保守；医疗场景建议保持较低。</small>
+        </label>
+
+        <label class="range-field" for="maxTokensRange">
+          <span>
+            最大生成长度
+            <output id="maxTokensValue">512</output>
+          </span>
+          <input id="maxTokensRange" type="range" min="128" max="1536" step="64" value="512" />
+          <small>更长不一定更好，较大的值会增加等待时间。</small>
+        </label>
+
+        <div class="dialog-actions">
+          <button class="secondary-button" id="resetSettings" type="button">恢复默认</button>
+          <button class="primary-button" value="default">完成</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status"></div>
+    <script src="/static/app.js?v=20261117-3" defer></script>
+  </body>
+</html>

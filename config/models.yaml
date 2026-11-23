@@ -1,0 +1,50 @@
+# 模型配置。切换模型时只需要修改 default_model，或在网页右上角选择。
+# 服务器离线运行时，model_path 必须指向已经复制到服务器上的本地模型目录。
+app:
+  default_model: local
+  max_history_turns: 12
+  request_timeout_seconds: 300
+
+models:
+  local:
+    display_name: 本地 · Qwen2.5-0.5B
+    description: 用于本机开发调试，适合 4 GB 左右显存或 CPU 演示
+    model_id: Qwen/Qwen2.5-0.5B-Instruct
+    model_path: ${MEDICAL_MODEL_ROOT:-D:/Medical_QA/models}/Qwen2.5-0.5B-Instruct
+    adapter_path: ${MEDICAL_OUTPUT_ROOT:-D:/Medical_QA/outputs}/qwen2.5-0.5b-medical-lora
+    adapter_required: false
+    device: auto
+    dtype: float16
+    attn_implementation: sdpa
+    load_in_4bit: false
+    local_files_only: true
+    trust_remote_code: false
+    max_new_tokens: 512
+    context_window: 4096
+    temperature: 0.3
+    top_p: 0.9
+    top_k: 20
+    repetition_penalty: 1.1
+    no_repeat_ngram_size: 4
+
+  server:
+    display_name: 服务器 · Qwen2.5-7B
+    description: RTX 4090 24 GB 服务器推理版本
+    model_id: Qwen/Qwen2.5-7B-Instruct
+    model_path: ${MEDICAL_MODEL_ROOT:-D:/Medical_QA/models}/Qwen2.5-7B-Instruct
+    adapter_path: ${MEDICAL_OUTPUT_ROOT:-D:/Medical_QA/outputs}/qwen2.5-7b-medical-lora
+    adapter_required: false
+    device: auto
+    dtype: bfloat16
+    attn_implementation: sdpa
+    # 24 GB 显存可以 bf16 推理。若同时运行其他服务而显存不足，可改为 true。
+    load_in_4bit: false
+    local_files_only: true
+    trust_remote_code: false
+    max_new_tokens: 1024
+    context_window: 8192
+    temperature: 0.3
+    top_p: 0.9
+    top_k: 20
+    repetition_penalty: 1.08
+    no_repeat_ngram_size: 4
