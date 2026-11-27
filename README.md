@@ -7,7 +7,7 @@
 - 在网页右上角切换模型；同一时间只在内存中保留一个模型，切换时自动卸载旧模型。
 - 对话通过 NDJSON 流式返回，模型按需加载，不依赖 Ollama 或任何在线推理 API。
 - 服务器离线时直接从 `config/models.yaml` 指定的本地目录加载权重。
-- 当前版本：`v1.1.0`，包含 cMedQA2 全量数据处理和 FAISS 医疗问答检索。
+- 当前版本：`v1.1.1`，包含 cMedQA2 全量检索和 v1.0/v1.1 指标基线。
 
 > 医疗安全：项目内置了风险分级、避免确诊和处方、急症就医提示，但它仍不能替代医生诊断，也不能直接用于临床决策。
 
@@ -154,3 +154,31 @@ test评估问题：4,000
 
 指标范围是 226,266 条回答的全语料检索，评估详情保存在不入库的
 `artifacts/cmedqa2/`，汇总指标位于 `reports/`。
+
+### v1.1.1（2026-11-27）
+
+本版本为 v1.0 直接问答和 v1.1 检索能力补充统一指标基线。
+
+#### 本版本内容
+
+- 固定 500 条 cMedQA2 test 问题作为端到端问答评估集。
+- 使用本地 Qwen2.5-0.5B-Instruct 生成 v1.0 直接回答。
+- 使用固定 0/1 Judge Prompt 计算准确率和回答级幻觉率。
+- 为 v1.1 Top-5 检索补充引用 Precision、Recall 和 F1。
+- 生成逐版本 JSON 指标、跨版本 Markdown/JSON 对比表。
+- 将逐样本回答和 Judge 明细保存到不进入 Git 的 artifacts。
+
+#### v1.0 与 v1.1 指标
+
+| 版本 | Accuracy | Citation P | Citation R | Citation F1 | Hallucination | Latency |
+|---|---:|---:|---:|---:|---:|---:|
+| v1.0 direct Qwen | 79.40% | 0.00% | 0.00% | 0.00% | 0.00% | 0.6675s |
+| v1.1 retrieval only | N/A | 4.88% | 14.11% | 6.70% | N/A | 0.0305s |
+
+v1.1 没有回答生成，因此不将 Retrieval Recall 冒充 Accuracy。v1.0 使用同一本地
+0.5B 模型作为 Judge，属于本地初测结果；最终对比应使用服务器 Qwen2.5-7B
+和相同评估脚本重跑。
+
+详细指标口径见 `docs/evaluation.md`，逐版本结果位于
+`reports/metrics/`，对比图位于
+`reports/figures/v1_metrics_comparison.png`。
