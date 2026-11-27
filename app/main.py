@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.config import PROJECT_ROOT, ConfigError, RuntimeConfig, load_config
 from app.inference import ChatValidationError, InferenceService
+from app.rag import RetrievalUnavailable, MedicalRetriever, get_retriever
 
 
 logging.basicConfig(
@@ -27,6 +28,7 @@ except ConfigError:
     raise
 
 inference = InferenceService(runtime_config)
+retriever: MedicalRetriever = get_retriever(runtime_config.retrieval)
 STATIC_DIR = PROJECT_ROOT / "app" / "static"
 
 
@@ -89,6 +91,11 @@ class SwitchModelRequest(BaseModel):
     model_id: str
 
 
+class RetrieveRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    top_k: Optional[int] = Field(default=None, ge=1, le=20)
+
+
 @app.get("/", include_in_schema=False)
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
@@ -125,6 +132,23 @@ async def switch_model(request: SwitchModelRequest) -> dict:
         logger.exception("切换模型失败")
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"ok": True, "model": model}
+
+
+@app.post("/api/retrieve")
+async def retrieve(request: RetrieveRequest) -> dict:
+    query = request.query.strip()
+    if not query:
+        raise HTTPException(status_code=422, detail="检索问题不能为空")
+    try:
+        results = retriever.search(query, top_k=request.top_k)
+    except RetrievalUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {
+        "query": query,
+        "embedding_model": runtime_config.retrieval.embedding_model_path,
+        "top_k": request.top_k or runtime_config.retrieval.top_k,
+        "results": results,
+    }
 
 
 @app.post("/api/chat/stream")

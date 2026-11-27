@@ -8,6 +8,9 @@ models/*
 outputs/*
 !outputs/.gitkeep
 data/*.jsonl
+data/cMedQA2/
+data/processed/
+artifacts/
 logs/
 *.log
 .idea/

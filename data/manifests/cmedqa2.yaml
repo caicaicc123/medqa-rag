@@ -1,0 +1,26 @@
+dataset:
+  name: cMedQA2
+  version: "2.0"
+  source: https://github.com/zhangsheng93/cMedQA2
+  downloaded_at: "2026-11-27"
+  license: "Non-commercial research use; see dataset LICENSE and README"
+  privacy: "Anonymized public research data"
+  citation: "Zhang et al., Multi-Scale Attentive Interaction Networks for Chinese Medical Question Answer Selection, IEEE Access, 2018"
+  doi: "10.1109/ACCESS.2018.2883637"
+
+observed_raw_files:
+  question_rows: 120000
+  answer_rows: 226266
+  train_candidate_rows: 5000000
+  dev_candidate_rows: 400000
+  test_candidate_rows: 400000
+  train_unique_questions: 100000
+  train_unique_positive_pairs: 188490
+
+processing:
+  index_source: train_positive_pairs
+  chunk_size: 500
+  chunk_overlap: 80
+  min_question_chars: 2
+  min_answer_chars: 10
+

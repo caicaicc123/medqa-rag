@@ -5,6 +5,14 @@ app:
   max_history_turns: 12
   request_timeout_seconds: 300
 
+retrieval:
+  enabled: true
+  embedding_model_path: ${BGE_MODEL_PATH:-D:/Medical_Models/bge-small-zh-v1.5}
+  index_dir: ${CMEDQA_INDEX_DIR:-D:/Medical_QA/artifacts/cmedqa2}
+  device: cpu
+  top_k: 5
+  query_prefix: "为这个句子生成表示以用于检索相关文章："
+
 models:
   local:
     display_name: 本地 · Qwen2.5-0.5B

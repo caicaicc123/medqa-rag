@@ -1,0 +1,19 @@
+{
+  "metrics": {
+    "version": "v1.1.0",
+    "generated_at": "2026-11-27T03:42:44.702647+00:00",
+    "dataset": "cMedQA2",
+    "split": "test",
+    "n_queries": 4000,
+    "corpus_rows": 226266,
+    "embedding_model": "D:/Medical_Models/bge-small-zh-v1.5",
+    "metric_scope": "full_answer_corpus",
+    "top_k": 10,
+    "recall_at_1": 0.124,
+    "recall_at_5": 0.20875,
+    "recall_at_10": 0.251,
+    "mrr_at_10": 0.15995823412698423,
+    "avg_query_latency_seconds": 0.030491509525000765,
+    "total_elapsed_seconds": 148.916
+  }
+}

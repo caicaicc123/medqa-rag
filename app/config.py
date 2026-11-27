@@ -69,9 +69,19 @@ class ModelProfile(BaseModel):
         return normalized
 
 
+class RetrievalOptions(BaseModel):
+    enabled: bool = True
+    embedding_model_path: str
+    index_dir: str
+    device: str = "cpu"
+    top_k: int = Field(default=5, ge=1, le=20)
+    query_prefix: str = ""
+
+
 class RuntimeConfig(BaseModel):
     app: AppOptions
     models: Dict[str, ModelProfile]
+    retrieval: RetrievalOptions
 
     def model_choices(self) -> Dict[str, ModelProfile]:
         return self.models

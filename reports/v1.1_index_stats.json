@@ -1,0 +1,23 @@
+{
+  "version": "v1.1.0",
+  "generated_at": "2026-11-27T03:48:44.107454+00:00",
+  "embedding_model": "D:/Medical_Models/bge-small-zh-v1.5",
+  "device": "cuda",
+  "dimension": 512,
+  "normalized": true,
+  "metric": "inner_product",
+  "query_prefix": "为这个句子生成表示以用于检索相关文章：",
+  "full_index": {
+    "path": "D:\\Medical_QA\\artifacts\\cmedqa2\\cmedqa2.faiss",
+    "rows": 186504,
+    "bytes": 381960237
+  },
+  "metadata": {
+    "path": "D:\\Medical_QA\\artifacts\\cmedqa2\\cmedqa2.sqlite",
+    "bytes": 214560768
+  },
+  "embeddings": {
+    "path": "D:\\Medical_QA\\artifacts\\cmedqa2\\cmedqa2.embeddings.npy",
+    "bytes": 381960320
+  }
+}

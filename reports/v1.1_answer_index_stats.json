@@ -1,0 +1,10 @@
+{
+  "version": "v1.1.0",
+  "generated_at": "2026-11-27T03:34:00.114506+00:00",
+  "embedding_model": "D:/Medical_Models/bge-small-zh-v1.5",
+  "dimension": 512,
+  "rows": 226266,
+  "index_bytes": 463392813,
+  "metadata_bytes": 78426112,
+  "embeddings_bytes": 463392896
+}
