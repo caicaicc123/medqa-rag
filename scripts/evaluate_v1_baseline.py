@@ -83,13 +83,13 @@ def main() -> None:
     parser.add_argument("--judge-max-new-tokens", type=int, default=32)
     parser.add_argument("--device", default="auto")
     parser.add_argument(
-        "--output",
-        default=str(ROOT / "artifacts" / "evaluation" / "v1.0.0_predictions.jsonl"),
+        "--profile",
+        choices=["local", "server"],
+        default="server",
+        help="Model profile from config/models.yaml; formal evaluation must use server",
     )
-    parser.add_argument(
-        "--metrics",
-        default=str(ROOT / "reports" / "metrics" / "v1.0.0.json"),
-    )
+    parser.add_argument("--output", default=None)
+    parser.add_argument("--metrics", default=None)
     parser.add_argument(
         "--reuse-predictions",
         action="store_true",
@@ -108,7 +108,7 @@ def main() -> None:
         raise SystemExit("Install torch and transformers first.") from exc
 
     config = load_config()
-    profile = config.models["local"]
+    profile = config.models[args.profile]
     model_path = profile.model_path
     if not Path(model_path, "config.json").is_file():
         raise SystemExit(f"Local model not found: {model_path}")
@@ -118,7 +118,15 @@ def main() -> None:
         torch.cuda.manual_seed_all(42)
         torch.backends.cuda.matmul.allow_tf32 = True
     device_map = "auto" if args.device == "auto" else {"": args.device}
-    dtype = torch.float16 if torch.cuda.is_available() else torch.float32
+    dtype = {
+        "bfloat16": torch.bfloat16,
+        "float16": torch.float16,
+        "float32": torch.float32,
+    }.get(profile.dtype)
+    if dtype is None:
+        dtype = torch.float16 if torch.cuda.is_available() else torch.float32
+    if not torch.cuda.is_available() and dtype in {torch.float16, torch.bfloat16}:
+        dtype = torch.float32
 
     tokenizer = AutoTokenizer.from_pretrained(
         model_path,
@@ -129,14 +137,27 @@ def main() -> None:
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "left"
-    model = AutoModelForCausalLM.from_pretrained(
-        model_path,
-        local_files_only=True,
-        trust_remote_code=False,
-        torch_dtype=dtype,
-        device_map=device_map,
-        attn_implementation="eager",
-    )
+    load_kwargs: Dict[str, Any] = {
+        "local_files_only": True,
+        "trust_remote_code": False,
+        "torch_dtype": dtype,
+        "device_map": device_map,
+        "attn_implementation": "eager",
+    }
+    if profile.load_in_4bit:
+        try:
+            from transformers import BitsAndBytesConfig
+        except ImportError as exc:
+            raise SystemExit(
+                "bitsandbytes and transformers BitsAndBytesConfig are required"
+            ) from exc
+        load_kwargs["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=dtype,
+        )
+    model = AutoModelForCausalLM.from_pretrained(model_path, **load_kwargs)
     model.eval()
 
     def generate_batch(prompts: List[str], max_new_tokens: int) -> List[str]:
@@ -166,7 +187,19 @@ def main() -> None:
             for row in generated
         ]
 
-    output_path = Path(args.output).resolve()
+    if args.output:
+        output_path = Path(args.output).resolve()
+    elif args.profile == "server":
+        output_path = (
+            ROOT / "artifacts" / "evaluation" / "v1.0.0_server_predictions.jsonl"
+        ).resolve()
+    else:
+        output_path = (
+            ROOT
+            / "artifacts"
+            / "evaluation"
+            / "v1.0.0_local0.5b_predictions.jsonl"
+        ).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
     generated_rows: List[Dict[str, Any]] = []
@@ -423,7 +456,18 @@ def main() -> None:
         "elapsed_seconds": round(time.perf_counter() - started, 3),
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
-    metrics_path = Path(args.metrics).resolve()
+    if args.metrics:
+        metrics_path = Path(args.metrics).resolve()
+    elif args.profile == "server":
+        metrics_path = (ROOT / "reports" / "metrics" / "v1.0.0.json").resolve()
+    else:
+        metrics_path = (
+            ROOT / "reports" / "metrics" / "v1.0.0_local0.5b.json"
+        ).resolve()
+    metrics["evaluation_status"] = (
+        "formal" if args.profile == "server" else "local_preliminary"
+    )
+    metrics["model_profile"] = args.profile
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
     metrics_path.write_text(
         json.dumps(metrics, ensure_ascii=False, indent=2),

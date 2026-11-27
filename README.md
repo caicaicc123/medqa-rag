@@ -172,12 +172,12 @@ test评估问题：4,000
 
 | 版本 | Accuracy | Citation P | Citation R | Citation F1 | Hallucination | Latency |
 |---|---:|---:|---:|---:|---:|---:|
-| v1.0 direct Qwen | 79.40% | 0.00% | 0.00% | 0.00% | 0.00% | 0.6675s |
+| v1.0 local 0.5B preliminary | 79.40% | 0.00% | 0.00% | 0.00% | 0.00% | 0.6675s |
 | v1.1 retrieval only | N/A | 4.88% | 14.11% | 6.70% | N/A | 0.0305s |
 
-v1.1 没有回答生成，因此不将 Retrieval Recall 冒充 Accuracy。v1.0 使用同一本地
-0.5B 模型作为 Judge，属于本地初测结果；最终对比应使用服务器 Qwen2.5-7B
-和相同评估脚本重跑。
+v1.1 没有回答生成，因此不将 Retrieval Recall 冒充 Accuracy。当前 v1.0
+使用本地 0.5B 生成和 Judge，仅为开发初测；正式版本必须使用服务器
+Qwen2.5-7B-Instruct 在相同 500 条问题上重新运行。
 
 详细指标口径见 `docs/evaluation.md`，逐版本结果位于
 `reports/metrics/`，对比图位于

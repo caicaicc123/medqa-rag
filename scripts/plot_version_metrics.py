@@ -16,7 +16,10 @@ def main() -> None:
     import matplotlib.pyplot as plt
 
     metrics_dir = ROOT / "reports" / "metrics"
-    v10 = json.loads((metrics_dir / "v1.0.0.json").read_text(encoding="utf-8"))[
+    formal_v10 = metrics_dir / "v1.0.0.json"
+    local_v10 = metrics_dir / "v1.0.0_local0.5b.json"
+    v10_path = formal_v10 if formal_v10.is_file() else local_v10
+    v10 = json.loads(v10_path.read_text(encoding="utf-8"))[
         "metrics"
     ]
     v11 = json.loads((metrics_dir / "v1.1.0.json").read_text(encoding="utf-8"))[
@@ -33,7 +36,7 @@ def main() -> None:
     bars = axes[0].bar(labels, values, color=["#246b58", "#6f9f8c", "#d38b5d"])
     axes[0].set_ylim(0, 100)
     axes[0].set_ylabel("Percent")
-    axes[0].set_title("v1.0 Direct Qwen Baseline")
+    axes[0].set_title("v1.0 Direct Qwen (local preliminary)")
     axes[0].grid(axis="y", alpha=0.2)
     for bar, value in zip(bars, values):
         axes[0].text(

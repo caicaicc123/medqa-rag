@@ -2,6 +2,8 @@
   "version": "v1.0.0",
   "configuration": "qwen_direct_no_rag",
   "code_tag": "v1.0.0",
+  "evaluation_status": "local_preliminary",
+  "model_profile": "local",
   "model": "Qwen/Qwen2.5-0.5B-Instruct",
   "judge_model": "Qwen/Qwen2.5-0.5B-Instruct",
   "judge_method": "same local Qwen model, deterministic 0/1 rubric; unparseable valid answers conservatively counted as incorrect",

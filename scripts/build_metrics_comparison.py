@@ -11,13 +11,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main() -> None:
     metrics_dir = ROOT / "reports" / "metrics"
-    versions = ["v1.0.0", "v1.1.0"]
+    formal_v10 = metrics_dir / "v1.0.0.json"
+    local_v10 = metrics_dir / "v1.0.0_local0.5b.json"
+    v10_path = formal_v10 if formal_v10.is_file() else local_v10
     reports = {
-        version: json.loads(
-            (metrics_dir / f"{version}.json").read_text(encoding="utf-8")
-        )
-        for version in versions
+        "v1.0.0": json.loads(v10_path.read_text(encoding="utf-8")),
+        "v1.1.0": json.loads(
+            (metrics_dir / "v1.1.0.json").read_text(encoding="utf-8")
+        ),
     }
+    versions = list(reports)
+    v10_label = (
+        "v1.0.0"
+        if reports["v1.0.0"].get("evaluation_status") == "formal"
+        else "v1.0.0 (local preliminary)"
+    )
 
     def display(value: object, percent: bool = True) -> str:
         if value is None:
@@ -58,8 +66,9 @@ def main() -> None:
         "|---|---|" + "---:|" * len(columns),
     ]
     for version, row in zip(versions, rows):
+        display_version = v10_label if version == "v1.0.0" else version
         markdown_lines.append(
-            f"| {version} | {reports[version]['configuration']} | "
+            f"| {display_version} | {reports[version]['configuration']} | "
             + " | ".join(row[key] for _, key, _ in columns)
             + " |"
         )
@@ -73,6 +82,8 @@ def main() -> None:
             "- v1.0 使用同一个本地 Qwen 模型作为 Judge；15 条生成结果只包含无效"
             "标点，51 条 Judge 判断无法可靠解析，均按保守口径记为错误；该结果属于"
             "本地小模型初测，需在服务器 7B 上复测。",
+            "- 正式的 v1.0 成绩为空，等待服务器 Qwen2.5-7B-Instruct 在相同 500 "
+            "条问题上重新生成和 Judge。",
             "- v1.1 使用 BGE-small-zh-v1.5 + FAISS，在 226,266 条回答全语料上"
             "评估 4,000 条官方 test 问题。",
             "- 两组指标不是完全相同任务：v1.0 衡量直接回答质量，v1.1 衡量证据检索"

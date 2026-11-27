@@ -44,9 +44,22 @@ D:\Anconda\envs\medical_qa\python.exe .\scripts\build_metrics_comparison.py
 汇总文件：
 
 ```text
-reports/metrics/v1.0.0.json
+reports/metrics/v1.0.0_local0.5b.json
 reports/metrics/v1.1.0.json
 reports/metrics/version_comparison_v1.md
 reports/metrics/version_comparison_v1.json
 ```
+
+正式评估命令必须指定服务器模型配置：
+
+```powershell
+D:\Anconda\envs\medical_qa\python.exe .\scripts\evaluate_v1_baseline.py `
+  --profile server `
+  --batch-size 4 `
+  --max-new-tokens 96 `
+  --judge-max-new-tokens 32
+```
+
+正式结果写入 `reports/metrics/v1.0.0.json`。该文件尚未生成，没有用 0.5B
+结果冒充。
 
