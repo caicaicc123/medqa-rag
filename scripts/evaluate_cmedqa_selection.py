@@ -54,9 +54,14 @@ def main() -> None:
         help="Formal evaluation must use server Qwen2.5-7B",
     )
     parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--candidate-max-chars", type=int, default=160)
+    parser.add_argument(
+        "--candidate-max-chars",
+        type=int,
+        default=0,
+        help="0 keeps complete candidate text",
+    )
     parser.add_argument("--max-new-tokens", type=int, default=32)
-    parser.add_argument("--max-input-tokens", type=int, default=24000)
+    parser.add_argument("--max-input-tokens", type=int, default=32000)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--output", default=None)
     parser.add_argument("--metrics", default=None)
@@ -165,10 +170,12 @@ def main() -> None:
 
     with output_path.open("w", encoding="utf-8", newline="\n") as handle:
         for index, case in enumerate(cases, start=1):
-            candidate_lines = [
-                f"{number}. {answers.get(row['answer_id'], '')[: args.candidate_max_chars]}"
-                for number, row in enumerate(case["candidates"], start=1)
-            ]
+            candidate_lines = []
+            for number, row in enumerate(case["candidates"], start=1):
+                answer_text = answers.get(row["answer_id"], "")
+                if args.candidate_max_chars > 0:
+                    answer_text = answer_text[: args.candidate_max_chars]
+                candidate_lines.append(f"{number}. {answer_text}")
             user_prompt = (
                 f"问题：\n{case['question']}\n\n候选回答：\n"
                 + "\n".join(candidate_lines)
@@ -185,9 +192,13 @@ def main() -> None:
             inputs = tokenizer(
                 prompt,
                 return_tensors="pt",
-                truncation=True,
-                max_length=args.max_input_tokens,
+                truncation=False,
             )
+            if inputs["input_ids"].shape[-1] > args.max_input_tokens:
+                raise RuntimeError(
+                    f"Question {case['question_id']} exceeds {args.max_input_tokens} "
+                    f"input tokens: {inputs['input_ids'].shape[-1]}"
+                )
             inputs = {key: value.to(model.device) for key, value in inputs.items()}
             sample_started = time.perf_counter()
             with torch.inference_mode():

@@ -52,8 +52,7 @@ cMedQA2 没有引用支持和幻觉标签，因此报告保持为空。
 export PYTHONPATH="$PWD"
 python scripts/evaluate_cmedqa_selection.py \
   --profile server \
-  --candidate-max-chars 160 \
-  --max-input-tokens 24000 \
+  --max-input-tokens 32000 \
   --max-new-tokens 32
 ```
 
