@@ -141,14 +141,20 @@ def main() -> None:
     )
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
+    load_kwargs: Dict[str, Any] = {
+        "local_files_only": True,
+        "trust_remote_code": False,
+        "torch_dtype": dtype,
+        "attn_implementation": "eager",
+    }
+    if args.device == "auto":
+        load_kwargs["device_map"] = "auto"
     model = AutoModelForCausalLM.from_pretrained(
         model_path,
-        local_files_only=True,
-        trust_remote_code=False,
-        torch_dtype=dtype,
-        device_map="auto" if args.device == "auto" else {"": args.device},
-        attn_implementation="eager",
+        **load_kwargs,
     )
+    if args.device != "auto":
+        model.to(args.device)
     model.eval()
 
     if args.output:
