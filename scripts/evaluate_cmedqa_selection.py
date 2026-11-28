@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 import re
 from pathlib import Path
 import sys
@@ -14,8 +15,6 @@ from typing import Any, Dict, Iterator, List, Set
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-
-from app.config import load_config  # noqa: E402
 
 
 SYSTEM_PROMPT = """你是医学问答评估助手。给定一个医学问题和若干候选回答，
@@ -54,6 +53,8 @@ def main() -> None:
         help="Formal evaluation must use server Qwen2.5-7B",
     )
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--model-path", default=None)
+    parser.add_argument("--model-id", default=None)
     parser.add_argument(
         "--candidate-max-chars",
         type=int,
@@ -106,9 +107,18 @@ def main() -> None:
     if args.limit is not None:
         cases = cases[: args.limit]
 
-    config = load_config()
-    profile = config.models[args.profile]
-    model_path = profile.model_path
+    if args.model_path:
+        model_path = args.model_path
+        model_id = args.model_id or Path(model_path).name
+        dtype_name = os.getenv("EVAL_DTYPE", "bfloat16")
+    else:
+        from app.config import load_config
+
+        config = load_config()
+        profile = config.models[args.profile]
+        model_path = profile.model_path
+        model_id = profile.model_id
+        dtype_name = profile.dtype
     if not Path(model_path, "config.json").is_file():
         raise SystemExit(f"Model not found: {model_path}")
 
@@ -119,7 +129,7 @@ def main() -> None:
         "bfloat16": torch.bfloat16,
         "float16": torch.float16,
         "float32": torch.float32,
-    }.get(profile.dtype, torch.float16)
+    }.get(dtype_name, torch.float16)
     if not torch.cuda.is_available() and dtype in {torch.float16, torch.bfloat16}:
         dtype = torch.float32
 
@@ -244,7 +254,7 @@ def main() -> None:
         "version": "v1.0.0",
         "configuration": "qwen_direct_cmedqa_answer_selection",
         "model_profile": args.profile,
-        "model": profile.model_id,
+        "model": model_id,
         "test_set": "cMedQA2 official test",
         "n_samples": len(predictions),
         "candidate_max_chars": args.candidate_max_chars,
