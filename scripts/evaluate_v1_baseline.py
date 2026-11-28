@@ -23,9 +23,10 @@ ANSWER_SYSTEM_PROMPT = build_system_prompt()
 
 JUDGE_SYSTEM_PROMPT = """你是严格的医学问答评审器。请比较候选回答与标准回答。
 accuracy=1 表示主要结论正确且没有关键医学错误；否则为0。
-hallucination=1 表示候选回答包含与标准回答冲突或没有依据的具体医学事实；否则为0。
+将候选回答拆分为可核验的医学事实声明，统计 total_claims。
+unsupported_claims 表示与标准回答冲突或没有依据的事实声明数量。
 不要评价语言风格。只输出一行严格JSON，不要解释：
-{"accuracy":0或1,"hallucination":0或1}"""
+{"accuracy":0或1,"total_claims":整数,"unsupported_claims":整数}"""
 
 
 def iter_jsonl(path: Path) -> Iterator[Dict[str, Any]]:
@@ -42,25 +43,34 @@ def strip_assistant_prefix(text: str) -> str:
     return text.strip()
 
 
-def parse_judgment(text: str) -> tuple[int | None, int | None]:
+def parse_judgment(
+    text: str,
+) -> tuple[int | None, int | None, int | None]:
     cleaned = text.strip()
     try:
         match = re.search(r"\{.*?\}", cleaned, re.DOTALL)
         payload = json.loads(match.group(0) if match else cleaned)
         accuracy = int(payload["accuracy"])
-        hallucination = int(payload["hallucination"])
-        if accuracy in {0, 1} and hallucination in {0, 1}:
-            return accuracy, hallucination
+        total_claims = int(payload["total_claims"])
+        unsupported_claims = int(payload["unsupported_claims"])
+        if (
+            accuracy in {0, 1}
+            and total_claims >= 0
+            and 0 <= unsupported_claims <= total_claims
+        ):
+            return accuracy, total_claims, unsupported_claims
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         pass
 
     accuracy_match = re.search(r"(?:accuracy|准确率|正确性)[^01]{0,8}([01])", cleaned)
-    hallucination_match = re.search(
-        r"(?:hallucination|幻觉)[^01]{0,8}([01])", cleaned
+    total_match = re.search(r"(?:total_claims|事实声明)[^0-9]{0,8}(\d+)", cleaned)
+    unsupported_match = re.search(
+        r"(?:unsupported_claims|无依据声明)[^0-9]{0,8}(\d+)", cleaned
     )
     return (
         int(accuracy_match.group(1)) if accuracy_match else None,
-        int(hallucination_match.group(1)) if hallucination_match else None,
+        int(total_match.group(1)) if total_match else None,
+        int(unsupported_match.group(1)) if unsupported_match else None,
     )
 
 
@@ -257,6 +267,8 @@ def main() -> None:
         )
         if is_degenerate_answer(row["answer"]):
             row["judge_accuracy"] = 0
+            row["judge_total_claims"] = 0
+            row["judge_unsupported_claims"] = 0
             row["judge_hallucination"] = 0
             row["judge_status"] = "degenerate_answer"
 
@@ -264,7 +276,7 @@ def main() -> None:
         1
         for row in generated_rows
         if row.get("judge_output")
-        and parse_judgment(row["judge_output"]) == (None, None)
+        and parse_judgment(row["judge_output"]) == (None, None, None)
     )
     invalid_answer_count = sum(
         1 for row in generated_rows if row.get("judge_status") == "degenerate_answer"
@@ -274,7 +286,8 @@ def main() -> None:
         row
         for row in generated_rows
         if row.get("judge_accuracy") is None
-        or row.get("judge_hallucination") is None
+        or row.get("judge_total_claims") is None
+        or row.get("judge_unsupported_claims") is None
     ]
     for start in range(0, len(pending_judgments), args.batch_size):
         batch = pending_judgments[start : start + args.batch_size]
@@ -291,11 +304,17 @@ def main() -> None:
         ]
         judgments = generate_batch(prompts, args.judge_max_new_tokens)
         for row, judgment in zip(batch, judgments):
-            accuracy, hallucination = parse_judgment(judgment)
+            accuracy, total_claims, unsupported_claims = parse_judgment(judgment)
             row["judge_output"] = judgment
             row["judge_accuracy"] = accuracy
-            row["judge_hallucination"] = hallucination
-            if accuracy is None and hallucination is None:
+            row["judge_total_claims"] = total_claims
+            row["judge_unsupported_claims"] = unsupported_claims
+            row["judge_hallucination"] = (
+                int(unsupported_claims > 0)
+                if unsupported_claims is not None
+                else None
+            )
+            if accuracy is None and total_claims is None:
                 original_judge_parse_failures += 1
         done = min(len(pending_judgments), start + len(batch))
         if done % 40 == 0 or done == len(pending_judgments):
@@ -305,7 +324,8 @@ def main() -> None:
         row
         for row in generated_rows
         if row.get("judge_accuracy") is None
-        or row.get("judge_hallucination") is None
+        or row.get("judge_total_claims") is None
+        or row.get("judge_unsupported_claims") is None
     ]
     for start in range(0, len(unresolved), args.batch_size):
         batch = unresolved[start : start + args.batch_size]
@@ -367,8 +387,12 @@ def main() -> None:
             elif "错误" in accuracy_output:
                 row["judge_accuracy"] = 0
             if "有" in hallucination_output and "没有" not in hallucination_output:
+                row["judge_total_claims"] = 1
+                row["judge_unsupported_claims"] = 1
                 row["judge_hallucination"] = 1
             elif "无" in hallucination_output or "没有" in hallucination_output:
+                row["judge_total_claims"] = 1
+                row["judge_unsupported_claims"] = 0
                 row["judge_hallucination"] = 0
             row["judge_output_fallback"] = {
                 "accuracy": accuracy_output,
@@ -379,12 +403,15 @@ def main() -> None:
         row
         for row in generated_rows
         if row.get("judge_accuracy") is None
-        or row.get("judge_hallucination") is None
+        or row.get("judge_total_claims") is None
+        or row.get("judge_unsupported_claims") is None
     ]
     for row in remaining_unresolved:
         # Conservative fallback: an unparseable judgment cannot support correctness,
         # and is not counted as a factual contradiction.
         row["judge_accuracy"] = 0
+        row["judge_total_claims"] = 1
+        row["judge_unsupported_claims"] = 0
         row["judge_hallucination"] = 0
         row["judge_status"] = "unparseable_conservative"
 
@@ -398,8 +425,11 @@ def main() -> None:
         row
         for row in generated_rows
         if row["judge_accuracy"] is not None
-        and row["judge_hallucination"] is not None
+        and row["judge_total_claims"] is not None
+        and row["judge_unsupported_claims"] is not None
     ]
+    total_claims = sum(row["judge_total_claims"] for row in judged)
+    unsupported_claims = sum(row["judge_unsupported_claims"] for row in judged)
     metrics = {
         "version": "v1.0.0",
         "configuration": "qwen_direct_no_rag",
@@ -438,9 +468,11 @@ def main() -> None:
             "citation_recall": 0.0,
             "citation_f1": 0.0,
             "hallucination_rate": (
+                unsupported_claims / total_claims if total_claims else 0.0
+            ),
+            "response_level_hallucination_rate": (
                 sum(row["judge_hallucination"] for row in judged) / len(judged)
-                if judged
-                else None
+                if judged else None
             ),
             "refusal_accuracy": None,
             "avg_latency_seconds": (
@@ -451,7 +483,16 @@ def main() -> None:
         "metric_scope": {
             "citation_f1": "0 because v1.0 produces no citations",
             "accuracy": "LLM-as-judge against cMedQA2 positive reference answers",
-            "hallucination_rate": "response-level unsupported/conflicting claim rate",
+            "hallucination_rate": (
+                "claim-level: unsupported or contradicted claims / all factual claims"
+            ),
+            "response_level_hallucination_rate": (
+                "responses with at least one unsupported claim / judged responses"
+            ),
+        },
+        "judge_counts": {
+            "total_factual_claims": total_claims,
+            "unsupported_claims": unsupported_claims,
         },
         "elapsed_seconds": round(time.perf_counter() - started, 3),
         "generated_at": datetime.now(timezone.utc).isoformat(),

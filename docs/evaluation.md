@@ -8,7 +8,8 @@
 - 生成参数：greedy decode，最多 96 个新 token。
 - Accuracy：使用同一本地 Qwen 模型作为 Judge；主要结论正确且没有关键医学错误
   记为 1，否则为 0。
-- Hallucination：Judge 判定回答包含与标准回答冲突或无依据的具体医学事实时为 1。
+- Hallucination：主指标按事实声明计算 `unsupported_claims / total_claims`；
+  同时报告至少包含一个无依据声明的回答级幻觉率。
 - Citation：v1.0 不返回引用，Precision、Recall 和 F1 均定义为 0。
 - 生成结果中有 15 条只输出重复标点，按无效回答处理，Accuracy 记为 0。
 - 初次 Judge 共有 139 条输出无法解析。通过简化二分类 Prompt 后仍有 51 条
@@ -57,7 +58,7 @@ D:\Anconda\envs\medical_qa\python.exe .\scripts\evaluate_v1_baseline.py `
   --profile server `
   --batch-size 4 `
   --max-new-tokens 96 `
-  --judge-max-new-tokens 32
+  --judge-max-new-tokens 40
 ```
 
 正式结果写入 `reports/metrics/v1.0.0.json`。该文件尚未生成，没有用 0.5B
