@@ -7,7 +7,7 @@
 - 在网页右上角切换模型；同一时间只在内存中保留一个模型，切换时自动卸载旧模型。
 - 对话通过 NDJSON 流式返回，模型按需加载，不依赖 Ollama 或任何在线推理 API。
 - 服务器离线时直接从 `config/models.yaml` 指定的本地目录加载权重。
-- 当前版本：`v1.1.0`，包含 cMedQA2 全量检索和版本评估工具。
+- 当前版本：`v1.2.0`，包含 cMedQA2 全量检索、Naive RAG 引用问答和版本评估工具。
 
 > 医疗安全：项目内置了风险分级、避免确诊和处方、急症就医提示，但它仍不能替代医生诊断，也不能直接用于临床决策。
 
@@ -155,28 +155,48 @@ test评估问题：4,000
 指标范围是 226,266 条回答的全语料检索，评估详情保存在不入库的
 `artifacts/cmedqa2/`，汇总指标位于 `reports/`。
 
-#### 本版本评估
+### v1.2.0（2026-11-28）
 
-统一评估框架作为 v1.1 的验证工具，不单独占用项目版本号。
+本版本在 cMedQA2 全量检索基础上完成 Naive RAG 问答闭环，并支持在网页中查看可解释的引用来源。
 
-- 固定 500 条 cMedQA2 test 问题作为端到端问答评估集。
-- 使用本地 Qwen2.5-0.5B-Instruct 生成 v1.0 直接回答。
-- 使用固定 0/1 Judge Prompt 计算准确率和回答级幻觉率。
-- 为 v1.1 Top-5 检索补充引用 Precision、Recall 和 F1。
-- 生成逐版本 JSON 指标、跨版本 Markdown/JSON 对比表。
-- 将逐样本回答和 Judge 明细保存到不进入 Git 的 artifacts。
+#### 本版本内容
 
-#### 已获得指标
+- 使用 `BAAI/bge-small-zh-v1.5` 编码用户问题，通过 FAISS 检索 Top-5 医疗回答。
+- 从 SQLite 元数据读取回答原文、问题和 `answer_id`，作为可追溯证据。
+- 将编号证据注入 Qwen Prompt，要求模型以 `[1]`、`[2]` 格式标注关键结论来源。
+- `POST /api/chat/stream` 新增 `use_rag` 开关，并返回 `sources`、`citations` 和 `used_citation_ids`。
+- 前端新增 RAG 开关和可展开的引用来源卡片，展示问题、回答、`answer_id` 与相似度。
+- 新增固定 500 条 cMedQA2 test 问题的 Naive RAG 端到端评估脚本。
 
-| 版本 | Accuracy | Citation P | Citation R | Citation F1 | Hallucination | Latency |
-|---|---:|---:|---:|---:|---:|---:|
-| v1.0 local 0.5B preliminary | 79.40% | 0.00% | 0.00% | 0.00% | 0.00% | 0.6675s |
-| v1.1 retrieval only | N/A | 4.88% | 14.11% | 6.70% | N/A | 0.0305s |
+#### 本版本技术流程
 
-v1.1 没有回答生成，因此不将 Retrieval Recall 冒充 Accuracy。当前 v1.0
-使用本地 0.5B 生成和 Judge，仅为开发初测；正式版本必须使用服务器
-Qwen2.5-7B-Instruct 在相同 500 条问题上重新运行。
+```text
+用户问题
+-> BGE-small-zh-v1.5 查询编码
+-> FAISS Top-5 检索
+-> SQLite 读取证据与 answer_id
+-> 编号证据注入 Prompt
+-> Qwen2.5-7B-Instruct 生成带引用回答
+-> 网页展示回答与引用来源
+```
 
-详细指标口径见 `docs/evaluation.md`，逐版本结果位于
-`reports/metrics/`，对比图位于
-`reports/figures/v1_metrics_comparison.png`。
+#### 本版本实测指标
+
+评估环境为服务器单卡 BF16，使用 `Qwen/Qwen2.5-7B-Instruct`、Top-5 检索、贪心解码和最多 192 个新 token。评测集从 cMedQA2 官方 test 中筛选至少包含一个有效正样本回答的问题，再以 `seed=42` 确定性随机抽取 500 条；固定名单保存在 `reports/metrics/eval_set_v1.json`。
+
+| 指标 | 结果 |
+|---|---:|
+| Retrieval Recall@1 | 12.60% |
+| Retrieval Recall@5 | 21.60% |
+| Retrieval Recall@10 | 25.60% |
+| Citation Precision | 7.07% |
+| Citation Recall | 12.04% |
+| Citation F1 | 7.77% |
+| 回答非空率 | 100.00% |
+| 无有效引用回答率 | 4.20% |
+| 平均检索延迟 | 0.0545 s |
+| 平均生成延迟 | 3.5127 s |
+
+Citation Precision、Recall 和 F1 是将模型回答中的 `[n]` 映射为检索证据的 `answer_id` 后，与 cMedQA2 官方候选回答标签计算的问题级宏平均。完整结果保存在 `reports/metrics/v1.2.0_naive_rag.json`。
+
+自由文本 Accuracy 未计算，因为 cMedQA2 没有自由生成回答标签；Hallucination Rate 未计算，因为数据没有幻觉标签。两者均不以不完全对应的指标替代。

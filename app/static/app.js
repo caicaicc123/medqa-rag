@@ -7,6 +7,7 @@ const elements = {
   newChatButton: document.querySelector("#newChatButton"),
   deleteChatButton: document.querySelector("#deleteChatButton"),
   modelSelect: document.querySelector("#modelSelect"),
+  ragToggle: document.querySelector("#ragToggle"),
   modelStatusDot: document.querySelector("#modelStatusDot"),
   chatScroll: document.querySelector("#chatScroll"),
   emptyState: document.querySelector("#emptyState"),
@@ -30,7 +31,7 @@ const elements = {
   sidebarBackdrop: document.querySelector("#sidebarBackdrop"),
 };
 
-const defaultSettings = { temperature: 0.3, maxNewTokens: 512 };
+const defaultSettings = { temperature: 0.3, maxNewTokens: 512, useRag: true };
 const state = {
   models: [],
   loadedModel: null,
@@ -74,6 +75,8 @@ function loadStoredSettings() {
       maxNewTokens: Number.isFinite(stored.maxNewTokens)
         ? stored.maxNewTokens
         : defaultSettings.maxNewTokens,
+      useRag:
+        typeof stored.useRag === "boolean" ? stored.useRag : defaultSettings.useRag,
     };
   } catch {
     return { ...defaultSettings };
@@ -166,8 +169,34 @@ function createMessageElement(message) {
     text.textContent = message.content;
   }
   body.append(meta, text);
+  if (message.citations?.length) {
+    body.append(createCitationsElement(message.citations));
+  }
   row.append(avatar, body);
   return row;
+}
+
+function createCitationsElement(citations) {
+  const section = document.createElement("details");
+  section.className = "message-citations";
+  const summary = document.createElement("summary");
+  summary.textContent = `引用来源（${citations.length}）`;
+  section.append(summary);
+  citations.forEach((citation, index) => {
+    const card = document.createElement("div");
+    card.className = "citation-card";
+    const title = document.createElement("strong");
+    title.textContent = `[${index + 1}] ${citation.question || "医疗回答"}`;
+    const meta = document.createElement("small");
+    meta.textContent = `answer_id=${citation.answer_id || "-"} · score=${Number(
+      citation.score || 0,
+    ).toFixed(3)}`;
+    const text = document.createElement("p");
+    text.textContent = citation.answer || citation.text || "";
+    card.append(title, meta, text);
+    section.append(card);
+  });
+  return section;
 }
 
 function addMessageElement(message) {
@@ -318,6 +347,7 @@ async function sendMessage(text) {
         messages: apiMessages,
         temperature: state.settings.temperature,
         max_new_tokens: state.settings.maxNewTokens,
+        use_rag: state.settings.useRag,
       }),
     });
     if (!response.ok) {
@@ -332,8 +362,13 @@ async function sendMessage(text) {
     await readNdjson(response, (event) => {
       if (event.type === "delta") {
         assistantMessage.content += event.content || "";
+      } else if (event.type === "sources") {
+        assistantMessage.citations = event.citations || [];
       } else if (event.type === "done") {
         state.loadedModel = event.model || modelId;
+        if (event.used_citation_ids) {
+          assistantMessage.usedCitationIds = event.used_citation_ids;
+        }
         completed = true;
         assistantMessage.pending = false;
       } else if (event.type === "error") {
@@ -401,6 +436,14 @@ function updateAndReturnMessage(message, existingNode) {
       }
     } else if (text.textContent !== message.content) {
       text.textContent = message.content;
+    }
+  }
+
+  if (message.citations?.length) {
+    let citations = existingNode.querySelector(".message-citations");
+    if (!citations) {
+      citations = createCitationsElement(message.citations);
+      existingNode.querySelector(".message-body")?.append(citations);
     }
   }
 
@@ -479,11 +522,13 @@ function updateSettingsUI() {
   elements.temperatureValue.value = state.settings.temperature.toFixed(1);
   elements.maxTokensRange.value = String(state.settings.maxNewTokens);
   elements.maxTokensValue.value = String(state.settings.maxNewTokens);
+  elements.ragToggle.checked = Boolean(state.settings.useRag);
 }
 
 function saveSettings() {
   state.settings.temperature = Number(elements.temperatureRange.value);
   state.settings.maxNewTokens = Number(elements.maxTokensRange.value);
+  state.settings.useRag = elements.ragToggle.checked;
   elements.temperatureValue.value = state.settings.temperature.toFixed(1);
   elements.maxTokensValue.value = String(state.settings.maxNewTokens);
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
@@ -570,6 +615,7 @@ elements.settingsButton.addEventListener("click", () => {
 
 elements.temperatureRange.addEventListener("input", saveSettings);
 elements.maxTokensRange.addEventListener("input", saveSettings);
+elements.ragToggle.addEventListener("change", saveSettings);
 
 elements.resetSettings.addEventListener("click", () => {
   state.settings = { ...defaultSettings };

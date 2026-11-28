@@ -48,18 +48,12 @@ class MedicalRetriever:
             )
         try:
             import faiss
-            from sentence_transformers import SentenceTransformer
+            from app.rag.bge import BGEEncoder
         except ImportError as exc:
-            raise RetrievalUnavailable(
-                "Install faiss-cpu and sentence-transformers"
-            ) from exc
+            raise RetrievalUnavailable("Install faiss-cpu") from exc
 
         try:
-            model = SentenceTransformer(
-                self.config.embedding_model_path,
-                device=self.config.device,
-                local_files_only=Path(self.config.embedding_model_path).exists(),
-            )
+            model = BGEEncoder(self.config.embedding_model_path, self.config.device)
             index = faiss.read_index(str(self.index_path))
         except Exception as exc:
             raise RetrievalUnavailable(f"Failed to load retrieval index: {exc}") from exc
@@ -71,12 +65,9 @@ class MedicalRetriever:
         with self._lock:
             self._load()
             query_text = f"{self.config.query_prefix}{query.strip()}"
-            vector = self._model.encode(
-                [query_text],
-                normalize_embeddings=True,
-                convert_to_numpy=True,
-                show_progress_bar=False,
-            )
+            import numpy as np
+
+            vector = np.asarray(self._model.encode([query_text]), dtype="float32")
             scores, positions = self._index.search(vector, top_k)
 
             connection = sqlite3.connect(self.metadata_path)

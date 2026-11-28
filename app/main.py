@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import List, Literal, Optional
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.config import PROJECT_ROOT, ConfigError, RuntimeConfig, load_config
 from app.inference import ChatValidationError, InferenceService
 from app.rag import RetrievalUnavailable, MedicalRetriever, get_retriever
+from app.rag.naive_rag import build_rag_messages, cited_answer_ids
 
 
 logging.basicConfig(
@@ -44,7 +46,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="MediQwen 医疗对话系统",
-    version="0.1.0",
+    version="1.2.0",
     description="支持本地小模型与服务器大模型切换的 Qwen 医疗对话服务",
     lifespan=lifespan,
 )
@@ -85,6 +87,7 @@ class ChatRequest(BaseModel):
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     top_p: Optional[float] = Field(default=None, gt=0.0, le=1.0)
     max_new_tokens: Optional[int] = Field(default=None, ge=32, le=2048)
+    use_rag: bool = False
 
 
 class SwitchModelRequest(BaseModel):
@@ -159,17 +162,52 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
     if request.messages[-1].role != "user":
         raise HTTPException(status_code=422, detail="最后一条消息必须是用户问题")
 
-    messages = [message.model_dump() for message in request.messages]
+    request_messages = [message.model_dump() for message in request.messages]
+    rag_hits = []
+    system_prompt = None
+    if request.use_rag:
+        try:
+            rag_hits = await asyncio.to_thread(
+                retriever.search,
+                request_messages[-1]["content"],
+                runtime_config.retrieval.top_k,
+            )
+        except RetrievalUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        rag_messages = build_rag_messages(request_messages, rag_hits)
+        system_prompt = rag_messages[0]["content"]
+        messages = rag_messages[1:]
+    else:
+        messages = _prepare_messages(request.messages)
 
     async def event_stream():
+        answer_parts: List[str] = []
         try:
+            if request.use_rag:
+                yield _json_line(
+                    {
+                        "type": "sources",
+                        "citations": rag_hits,
+                    }
+                )
             async for event in inference.stream_chat(
                 model_id=selected_model,
                 messages=messages,
                 temperature=request.temperature,
                 top_p=request.top_p,
                 max_new_tokens=request.max_new_tokens,
+                system_prompt=system_prompt,
             ):
+                if event.get("type") == "delta":
+                    answer_parts.append(event.get("content", ""))
+                elif event.get("type") == "done" and request.use_rag:
+                    event = {
+                        **event,
+                        "citations": rag_hits,
+                        "used_citation_ids": cited_answer_ids(
+                            "".join(answer_parts), rag_hits
+                        ),
+                    }
                 yield _json_line(event)
         except ChatValidationError as exc:
             yield _json_line({"type": "error", "message": str(exc)})

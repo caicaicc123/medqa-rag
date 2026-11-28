@@ -38,6 +38,7 @@ class InferenceService:
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
         max_new_tokens: Optional[int] = None,
+        system_prompt: Optional[str] = None,
     ) -> AsyncIterator[Dict[str, Any]]:
         async with self._inference_lock:
             started = time.perf_counter()
@@ -52,6 +53,7 @@ class InferenceService:
                     messages,
                     profile.context_window,
                     max_new_tokens or profile.max_new_tokens,
+                    system_prompt,
                 )
                 streamer, worker, errors = await asyncio.to_thread(
                     self._start_generation,
@@ -110,6 +112,7 @@ class InferenceService:
         messages: List[Dict[str, str]],
         context_window: int,
         requested_max_new_tokens: int,
+        system_prompt: Optional[str] = None,
     ) -> tuple[str, Dict[str, Any]]:
         max_new_tokens = min(
             max(requested_max_new_tokens, 32),
@@ -125,7 +128,12 @@ class InferenceService:
         if not clean_messages or clean_messages[-1]["role"] != "user":
             raise ChatValidationError("最后一条消息必须是用户问题")
 
-        working = [{"role": "system", "content": build_system_prompt()}] + clean_messages
+        working = [
+            {
+                "role": "system",
+                "content": system_prompt or build_system_prompt(),
+            }
+        ] + clean_messages
         token_budget = max(128, context_window - max_new_tokens)
 
         while True:

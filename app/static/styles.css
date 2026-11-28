@@ -289,6 +289,25 @@ button {
   gap: 10px;
 }
 
+.rag-toggle {
+  display: inline-flex;
+  height: 38px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: white;
+  color: var(--accent-dark);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rag-toggle input {
+  accent-color: var(--accent-dark);
+}
+
 .model-picker {
   display: flex;
   height: 38px;
@@ -579,6 +598,45 @@ button {
   border-color: #efcaca;
   background: #fff7f7;
   color: #8b3030;
+}
+
+.message-citations {
+  margin-top: 9px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #536861;
+  font-size: 12px;
+}
+
+.message-citations summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.citation-card {
+  margin-top: 10px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+
+.citation-card strong,
+.citation-card small {
+  display: block;
+}
+
+.citation-card small {
+  margin-top: 3px;
+  color: #7a8c86;
+}
+
+.citation-card p {
+  margin: 6px 0 0;
+  color: #425a52;
+  font-size: 12px;
+  line-height: 1.65;
 }
 
 .typing-state {
