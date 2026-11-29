@@ -18,5 +18,5 @@ D:\Anconda\envs\medical_qa\python.exe .\scripts\prepare_cmedqa.py
 ```
 
 输出文件可以随时通过脚本重建。cMedQA2 仅允许非商业研究使用，详见
-`data/cMedQA2/README.md` 和 `docs/cmedqa2-data-card.md`。
+`data/cMedQA2/README.md` 和数据集自带许可证。
 

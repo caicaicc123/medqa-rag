@@ -12,6 +12,8 @@ data/*.jsonl
 data/cMedQA2/
 data/processed/
 artifacts/
+docs/
+reports/
 logs/
 *.log
 .idea/

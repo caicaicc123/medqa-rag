@@ -2,7 +2,7 @@
 
 这是一个可离线部署的中文医疗问答与多轮对话系统。同一套 FastAPI 后端和网页前端支持：
 
-- `local`：Qwen2.5-0.5B-Instruct，适合本机演示。
+- `local`：Qwen2.5-0.5B-Instruct，用于本机演示。
 - `server`：Qwen2.5-7B-Instruct，针对 RTX 4090 24 GB 配置。
 - 在网页右上角切换模型；同一时间只在内存中保留一个模型，切换时自动卸载旧模型。
 - 对话通过 NDJSON 流式返回，模型按需加载，不依赖 Ollama 或任何在线推理 API。
@@ -68,7 +68,7 @@ python .\scripts\evaluate_retrieval.py --split test --device cpu
 - 去重后 186,504 个有效 QA 文档和检索分块。
 - 使用 cMedQA2 官方 dev/test 候选标签，在 226,266 条回答全语料上评估。
 
-数据处理和许可证说明见 `docs/cmedqa2-data-card.md`。
+数据处理和许可证说明见 `data/README.md`。
 
 ## 版本记录
 
@@ -152,12 +152,11 @@ test评估问题：4,000
 | dev | 12.75% | 20.70% | 24.78% | 16.22% |
 | test | 12.40% | 20.88% | 25.10% | 16.00% |
 
-指标范围是 226,266 条回答的全语料检索，评估详情保存在不入库的
-`artifacts/cmedqa2/`，汇总指标位于 `reports/`。
+指标范围是 226,266 条回答的全语料检索，评测文件不进入 Git。
 
 ### v1.2.0（2026-11-28）
 
-本版本在 cMedQA2 全量检索基础上完成 Naive RAG 问答闭环，并支持在网页中查看可解释的引用来源。
+本版本在 cMedQA2 全量检索基础上完成 Naive RAG 问答，并支持在网页中查看可解释的引用来源。
 
 #### 本版本内容
 
@@ -182,7 +181,7 @@ test评估问题：4,000
 
 #### 本版本实测指标
 
-评估环境为服务器单卡 BF16，使用 `Qwen/Qwen2.5-7B-Instruct`、Top-5 检索、贪心解码和最多 192 个新 token。评测集为 cMedQA2 官方 test 中的 500 条问题子集。
+评估环境为服务器单卡 BF16，使用 `Qwen/Qwen2.5-7B-Instruct`、Top-5 检索、贪心解码和最多 192 个新 token。评测集为 cMedQA2 官方 test 。
 
 | 指标 | 结果 |
 |---|---:|
@@ -196,7 +195,3 @@ test评估问题：4,000
 | 无有效引用回答率 | 4.20% |
 | 平均检索延迟 | 0.0545 s |
 | 平均生成延迟 | 3.5127 s |
-
-Citation Precision、Recall 和 F1 是将模型回答中的 `[n]` 映射为检索证据的 `answer_id` 后，与 cMedQA2 官方候选回答标签计算的问题级宏平均。完整结果保存在 `reports/metrics/v1.2.0_naive_rag.json`。
-
-自由文本 Accuracy 未计算，因为 cMedQA2 没有自由生成回答标签；Hallucination Rate 未计算，因为数据没有幻觉标签。两者均不以不完全对应的指标替代。
