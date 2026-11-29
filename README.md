@@ -24,12 +24,12 @@ D:\Medical_QA
 │  └─ static\                 无需联网的前端页面
 ├─ config\models.yaml         本地/服务器模型配置
 ├─ scripts\
+│  ├─ download_embedding_model.py 下载BGE模型
 │  ├─ prepare_cmedqa.py       cMedQA2全量清洗、分块和划分
-│  ├─ build_index.py          全量Embedding和FAISS索引
-│  ├─ build_answer_eval_index.py 全量回答语料评测索引
-│  ├─ evaluate_retrieval.py   Recall@K和MRR评估
-│  ├─ validate_v1_1.py        索引和切分完整性校验
-│  └─ download_embedding_model.py
+│  ├─ build_index.py          构建生产FAISS索引
+│  ├─ build_answer_eval_index.py 构建回答评测索引
+│  ├─ build_eval_cases.py     生成问答评测样本
+│  └─ evaluate_naive_rag.py   Naive RAG端到端评测
 ├─ data\                      原始数据和可重建处理产物，不进入Git
 ├─ artifacts\                 FAISS索引和元数据，不进入Git
 └─ models\                    Qwen模型目录，不进入Git
@@ -56,8 +56,7 @@ python .\scripts\download_embedding_model.py
 python .\scripts\prepare_cmedqa.py
 python .\scripts\build_index.py --device cuda --batch-size 128
 python .\scripts\build_answer_eval_index.py --device cuda --batch-size 128
-python .\scripts\validate_v1_1.py
-python .\scripts\evaluate_retrieval.py --split test --device cpu
+python .\scripts\build_eval_cases.py
 ```
 
 数据规模：
