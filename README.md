@@ -182,7 +182,7 @@ test评估问题：4,000
 
 #### 本版本实测指标
 
-评估环境为服务器单卡 BF16，使用 `Qwen/Qwen2.5-7B-Instruct`、Top-5 检索、贪心解码和最多 192 个新 token。评测集从 cMedQA2 官方 test 中筛选至少包含一个有效正样本回答的问题，再以 `seed=42` 确定性随机抽取 500 条；固定名单保存在 `reports/metrics/eval_set_v1.json`。
+评估环境为服务器单卡 BF16，使用 `Qwen/Qwen2.5-7B-Instruct`、Top-5 检索、贪心解码和最多 192 个新 token。评测集为 cMedQA2 官方 test 中的 500 条问题子集。
 
 | 指标 | 结果 |
 |---|---:|

@@ -3,7 +3,7 @@
 ## v1.0 直接问答
 
 - 模型：本地 `Qwen/Qwen2.5-0.5B-Instruct`
-- 固定测试集：从 cMedQA2 official test 中按 seed=42 抽取 500 个问题。
+- 测试集：cMedQA2 official test 中的 500 个问题子集。
 - 参考答案：该问题所有 `label=1` 候选回答。
 - 生成参数：greedy decode，最多 96 个新 token。
 - Accuracy：使用同一本地 Qwen 模型作为 Judge；主要结论正确且没有关键医学错误

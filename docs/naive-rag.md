@@ -44,8 +44,7 @@ error   -> 请求或推理错误
 
 ## 自动指标
 
-从 cMedQA2 官方 test 中筛选至少包含一个有效正样本回答的问题，使用
-`seed=42` 确定性随机抽取并固定 500 条问题，再使用官方候选标签计算：
+在 cMedQA2 官方 test 的 500 条问题子集上，使用官方候选标签计算：
 
 - Retrieval Recall@1/5/10。
 - 模型引用 ID 的 Precision、Recall、F1。
