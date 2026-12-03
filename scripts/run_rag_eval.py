@@ -1,4 +1,4 @@
-"""Evaluate dense, lexical, and multi-channel RAG without an LLM judge."""
+"""Run dense, lexical, multi-channel, and no-RAG evaluations."""
 
 from __future__ import annotations
 

@@ -30,7 +30,10 @@ D:\Medical_QA
 │  ├─ build_answer_eval_index.py 构建回答评测索引
 │  ├─ build_lexical_index.py  构建中文FTS5词法索引
 │  ├─ build_eval_cases.py     生成问答评测样本
-│  └─ evaluate_naive_rag.py   多模式RAG评测
+│  └─ run_rag_eval.py         统一RAG评测入口
+├─ v1.1_retrieval.sh          稠密检索基线
+├─ v1.2_naive_rag.sh          Naive RAG实验
+├─ v1.3_multi_channel_rag.sh  多通道RAG实验
 ├─ data\                      原始数据和可重建处理产物，不进入Git
 ├─ artifacts\                 FAISS索引和元数据，不进入Git
 └─ models\                    Qwen模型目录，不进入Git
@@ -72,6 +75,39 @@ python .\scripts\build_answer_eval_index.py --device cuda --batch-size 128
 ## RAG 索引与评测脚本
 
 后续 RAG 版本共用这里的索引构建、评测集、评测命令和断点续跑方法。版本记录中只说明该版本使用的参数和结果。
+
+### 版本实验入口
+
+服务器镜像中可直接按阶段运行：
+
+```bash
+bash v1.1_retrieval.sh
+bash v1.2_naive_rag.sh
+bash v1.3_multi_channel_rag.sh
+```
+
+- `v1.1_retrieval.sh`：仅评测 Dense 检索。
+- `v1.2_naive_rag.sh`：复用 v1.1 排名进行 7B Naive RAG。
+- `v1.3_multi_channel_rag.sh`：生成多通道排名并进行 7B 多通道 RAG。
+
+每个实验的输出统一放在：
+
+```text
+artifacts/experiments/<版本名>/
+```
+
+三个入口都默认使用 `--resume`，重复运行时从断点继续。模型路径、GPU 设备和输出长度可通过环境变量覆盖：
+
+```bash
+CASES=... \
+BGE_MODEL_PATH=... \
+QWEN_MODEL_PATH=... \
+DEVICE=cuda \
+MAX_NEW_TOKENS=192 \
+bash v1.3_multi_channel_rag.sh
+```
+
+脚本会把旧的平铺评测文件自动复制到对应版本目录，因此已有的 v1.2 基线断点仍可继续使用。
 
 ### 双通道索引
 
@@ -121,7 +157,7 @@ artifacts/evaluation/cmedqa2_test_4000.jsonl
 
 ### 检索评测
 
-`evaluate_naive_rag.py` 支持以下检索模式：
+`scripts/run_rag_eval.py` 是公共底层评测入口，支持以下检索模式：
 
 | 参数 | 含义 |
 |---|---|
@@ -133,7 +169,7 @@ artifacts/evaluation/cmedqa2_test_4000.jsonl
 多通道检索评测模板：
 
 ```powershell
-python .\scripts\evaluate_naive_rag.py `
+python .\scripts\run_rag_eval.py `
   --cases .\artifacts\evaluation\cmedqa2_test_4000.jsonl `
   --retrieval-mode multi_channel `
   --retrieval-only `
@@ -157,7 +193,7 @@ python .\scripts\evaluate_naive_rag.py `
 
 ```bash
 cd /workspace/Medical_QA_medical
-python scripts/evaluate_naive_rag.py \
+python scripts/run_rag_eval.py \
   --cases artifacts/evaluation/cmedqa2_test_4000.jsonl \
   --retrieval-mode multi_channel \
   --reuse-retrieval artifacts/evaluation/v1.3.0_full_multi_channel_retrieval.jsonl \
@@ -176,7 +212,7 @@ python scripts/evaluate_naive_rag.py \
 端到端评测每完成一条就写入 JSONL。中断后使用相同输出路径并添加 `--resume`：
 
 ```bash
-python scripts/evaluate_naive_rag.py \
+python scripts/run_rag_eval.py \
   ... \
   --resume
 ```
