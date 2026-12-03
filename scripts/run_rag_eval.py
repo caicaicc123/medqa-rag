@@ -263,6 +263,11 @@ def main() -> None:
     parser.add_argument("--max-new-tokens", type=int, default=192)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--bge-device", default="cpu")
+    parser.add_argument(
+        "--attn-implementation",
+        choices=["eager", "sdpa"],
+        default="sdpa",
+    )
     parser.add_argument("--load-in-4bit", action="store_true")
     parser.add_argument("--cpu-offload-layers", type=int, default=0)
     parser.add_argument("--retrieval-only", action="store_true")
@@ -370,7 +375,7 @@ def main() -> None:
             "local_files_only": True,
             "trust_remote_code": False,
             "torch_dtype": dtype,
-            "attn_implementation": "eager",
+            "attn_implementation": args.attn_implementation,
         }
         if args.load_in_4bit:
             load_kwargs["quantization_config"] = BitsAndBytesConfig(
@@ -405,10 +410,26 @@ def main() -> None:
                 load_kwargs["device_map"] = "auto"
         elif args.device == "auto":
             load_kwargs["device_map"] = "auto"
-        model = AutoModelForCausalLM.from_pretrained(
-            args.qwen_model_path,
-            **load_kwargs,
-        )
+        try:
+            model = AutoModelForCausalLM.from_pretrained(
+                args.qwen_model_path,
+                **load_kwargs,
+            )
+        except ImportError as exc:
+            if (
+                load_kwargs.get("attn_implementation") != "sdpa"
+                or "SDPA" not in str(exc)
+            ):
+                raise
+            load_kwargs["attn_implementation"] = "eager"
+            print(
+                "SDPA is unavailable; retrying with eager attention.",
+                flush=True,
+            )
+            model = AutoModelForCausalLM.from_pretrained(
+                args.qwen_model_path,
+                **load_kwargs,
+            )
         if not args.load_in_4bit and args.device != "auto":
             model.to(args.device)
         if args.load_in_4bit and args.cpu_offload_layers > 0:

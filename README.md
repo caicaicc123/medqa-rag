@@ -102,6 +102,7 @@ artifacts/experiments/<版本名>/
 CASES=... \
 BGE_MODEL_PATH=... \
 QWEN_MODEL_PATH=... \
+QWEN_MODEL_ID=... \
 DEVICE=cuda \
 MAX_NEW_TOKENS=192 \
 bash v1.3_multi_channel_rag.sh
@@ -393,6 +394,25 @@ test评估问题：4,000
 词法通道单独使用时低于稠密通道，但提供了互补候选；融合后三项 Recall 均高于单一 Dense。
 
 7B 端到端生成评测曾在服务器共享 GPU 上运行，v1.2 Dense 基线完成 2,975/4,000 条后按要求暂停。因此当前不提供 v1.3 的回答级 Citation Precision/Recall/F1，待服务器空闲后继续完整评测。Accuracy、Hallucination Rate 和 Refusal Accuracy 仍受 cMedQA2 标签范围限制，不以代理指标冒充。
+
+#### 本地 0.5B 阶段结果
+
+在 Windows、RTX 3050 Laptop 4 GB 环境使用 `Qwen/Qwen2.5-0.5B-Instruct` 完成完整 test 4,000 条端到端评测。由于本机 PyTorch 版本为 2.1.0，低于 SDPA 所需的 2.1.1，评测器自动回退到 eager attention。
+
+| 指标 | 结果 |
+|---|---:|
+| Retrieval Recall@1 | 13.925% |
+| Retrieval Recall@5 | 21.425% |
+| Retrieval Recall@10 | 25.325% |
+| Citation Precision | 4.208% |
+| Citation Recall | 2.942% |
+| Citation F1 | 3.159% |
+| 回答非空率 | 99.75% |
+| 无有效引用回答率 | 61.125% |
+| 平均检索延迟 | 0.4790 s |
+| 平均生成延迟 | 4.0717 s |
+
+0.5B 模型只有 99.75% 的回答非空，但 61.125% 的回答没有产生有效引用，说明当前主要瓶颈是本地小模型的指令遵循和引用能力。该结果只用于本机流程验证，不能与服务器 7B 的回答质量直接比较；Dense 与 Multi-channel 的检索指标仍可进行同口径比较。
 
 #### 本版本运行方式
 
