@@ -2,14 +2,51 @@
 
 from __future__ import annotations
 
+import html
 import re
 from typing import Any, Dict, List, Sequence, Set
 
 
-RAG_SYSTEM_PROMPT = """你是中文医疗问答助手。
-只能依据下方编号证据回答。每个支持回答的结论后必须使用 [1]、[2] 形式标注证据。
-若证据不足，必须明确说明现有证据不足，不能编造诊断、药物剂量或检查结果。
-回答简洁、准确，不要声称使用了未提供的资料。"""
+RAG_SYSTEM_PROMPT = """你是中文医疗问答助手，系统已经完成检索并提供了编号证据。
+你必须先检查并使用与问题直接相关的证据回答，不能声称“没有提供资料”。
+只有当所有编号证据都与问题无关时，才说明现有证据不足。
+每个支持回答的结论后必须使用 [1]、[2] 形式标注证据。
+只能依据证据回答，不编造诊断、药物剂量或检查结果。
+对于药物问题，可以总结证据中的适用场景、注意事项和就医提示，但不能给个体化处方。
+禁止输出“每天几次、每次几片、连续几天”等用药频次、剂量或疗程方案。
+回答简洁、准确，不要把引用编号单独作为回答正文。
+只输出答案正文，不要重复用户问题、检索证据、“用户问题：”或“回答：”等标签。"""
+
+
+def clean_generated_answer(answer: str, question: str | None = None) -> str:
+    """Remove prompt labels and echoed question text from generated output."""
+    text = html.unescape(answer or "").replace("\r\n", "\n").strip()
+    if re.match(r"^用户问题\s*[:：]", text):
+        markers = list(
+            re.finditer(r"(?:^|\n)\s*(?:回答|答复)\s*[:：]\s*", text)
+        )
+        if markers:
+            text = text[markers[-1].end() :]
+        else:
+            text = re.sub(
+                r"^用户问题\s*[:：][^\n]*\n?",
+                "",
+                text,
+                count=1,
+            )
+            text = re.sub(r"^\s*(?:回答|答复)\s*[:：]\s*", "", text)
+    else:
+        text = re.sub(r"^\s*(?:回答|答复)\s*[:：]\s*", "", text)
+
+    if question:
+        escaped_question = re.escape(question.strip())
+        text = re.sub(
+            rf"^\s*{escaped_question}\s*(?:\n\s*)?",
+            "",
+            text,
+            count=1,
+        )
+    return text.strip()
 
 
 def format_evidence(
@@ -19,7 +56,13 @@ def format_evidence(
     blocks = []
     used_chars = 0
     for number, hit in enumerate(hits, start=1):
-        text = str(hit.get("text") or hit.get("answer") or "").strip()
+        question = str(hit.get("question") or "").strip()
+        answer = str(hit.get("answer") or hit.get("text") or "").strip()
+        text = (
+            f"问题：{question}\n回答：{answer}"
+            if question and answer
+            else answer
+        )
         if not text:
             continue
         remaining = max_evidence_chars - used_chars
@@ -27,9 +70,7 @@ def format_evidence(
             break
         excerpt = text[:remaining]
         used_chars += len(excerpt)
-        blocks.append(
-            f"[{number}] answer_id={hit.get('answer_id', '')}\n{excerpt}"
-        )
+        blocks.append(f"[{number}]\n{excerpt}")
     return "\n\n".join(blocks)
 
 
@@ -44,9 +85,12 @@ def build_rag_messages(
     if not evidence:
         evidence = "（未检索到可用证据）"
     user_content = (
-        f"问题：\n{question}\n\n"
-        f"检索证据：\n{evidence}\n\n"
-        "请严格依据证据作答，并在关键结论后标注引用编号。"
+        f"系统已经检索到以下候选证据：\n{evidence}\n\n"
+        f"用户问题：\n{question}\n\n"
+        "请先提取与问题直接相关的证据并作答；只有所有证据均无关时才说明证据不足。"
+        "不得给出具体的服药次数、片数或疗程。"
+        "只输出答案正文，不要重复问题或输出“用户问题：”“回答：”标签。"
+        "关键结论后标注对应的 [n] 引用编号。"
     )
     history = [
         {"role": item["role"], "content": item["content"]}

@@ -7,7 +7,7 @@
 - 在网页右上角切换模型；同一时间只在内存中保留一个模型，切换时自动卸载旧模型。
 - 对话通过 NDJSON 流式返回，模型按需加载，不依赖 Ollama 或任何在线推理 API。
 - 服务器离线时直接从 `config/models.yaml` 指定的本地目录加载权重。
-- 当前版本：`v1.2.0`，包含 cMedQA2 全量检索、Naive RAG 引用问答和版本评估工具。
+- 当前版本：`v1.3.0`，包含 cMedQA2 稠密/词法双通道检索、RRF 融合、多通道 RAG 和版本评估工具。
 
 > 医疗安全：项目内置了风险分级、避免确诊和处方、急症就医提示，但它仍不能替代医生诊断，也不能直接用于临床决策。
 
@@ -20,7 +20,7 @@ D:\Medical_QA
 │  ├─ model_manager.py        模型加载、LoRA 接入与卸载
 │  ├─ inference.py            对话模板、流式生成
 │  ├─ prompt.py               医疗系统提示词
-│  ├─ rag\                    医疗文档处理、Embedding 和 FAISS 检索
+│  ├─ rag\                    稠密检索、FTS5词法检索和RRF融合
 │  └─ static\                 无需联网的前端页面
 ├─ config\models.yaml         本地/服务器模型配置
 ├─ scripts\
@@ -28,8 +28,9 @@ D:\Medical_QA
 │  ├─ prepare_cmedqa.py       cMedQA2全量清洗、分块和划分
 │  ├─ build_index.py          构建生产FAISS索引
 │  ├─ build_answer_eval_index.py 构建回答评测索引
+│  ├─ build_lexical_index.py  构建中文FTS5词法索引
 │  ├─ build_eval_cases.py     生成问答评测样本
-│  └─ evaluate_naive_rag.py   Naive RAG端到端评测
+│  └─ evaluate_naive_rag.py   多模式RAG评测
 ├─ data\                      原始数据和可重建处理产物，不进入Git
 ├─ artifacts\                 FAISS索引和元数据，不进入Git
 └─ models\                    Qwen模型目录，不进入Git
@@ -57,6 +58,7 @@ python .\scripts\prepare_cmedqa.py
 python .\scripts\build_index.py --device cuda --batch-size 128
 python .\scripts\build_answer_eval_index.py --device cuda --batch-size 128
 python .\scripts\build_eval_cases.py
+python .\scripts\build_lexical_index.py --source-db .\artifacts\cmedqa2\cmedqa2.sqlite --source-table chunks --id-column row_id --text-columns question,answer --output .\artifacts\cmedqa2\cmedqa2.lexical.sqlite
 ```
 
 数据规模：
@@ -194,3 +196,198 @@ test评估问题：4,000
 | 无有效引用回答率 | 4.20% |
 | 平均检索延迟 | 0.0545 s |
 | 平均生成延迟 | 3.5127 s |
+
+### v1.3.0（2026-12-03）
+
+本版本将 Naive RAG 的单路稠密检索升级为稠密与词法双通道检索，并使用 Reciprocal Rank Fusion（RRF）融合两路排名。
+
+#### 本版本内容
+
+- 保留 `BAAI/bge-small-zh-v1.5 + FAISS` 稠密检索通道。
+- 新增 SQLite FTS5 中文词法检索通道。
+- 中文文本使用字符二元组切分，不依赖 `jieba` 或在线服务。
+- 使用 RRF 融合 dense 和 lexical 候选，避免直接比较不同量纲的相似度分数。
+- 检索结果返回 `retrieval_channels` 和 `channel_ranks`，标记每条证据来自哪个通道及其排名。
+- 前端引用来源卡片显示检索通道，例如 `dense + lexical`。
+- 新增 dense、lexical、multi-channel 三种评测模式。
+- 评测支持逐条落盘、`--resume` 断点续跑和复用已有检索排序。
+- 调整 RAG Prompt：避免模型把已提供证据误判为“没有证据”，并清理 Prompt 标签回显。
+- 回答正文不显示 `[n]` 编号，引用编号只在下方来源卡片显示。
+
+#### 本版本检索流程
+
+```text
+用户问题
+-> BGE-small-zh-v1.5 -> FAISS 稠密候选
+-> 中文二元组 -> SQLite FTS5/BM25 词法候选
+-> RRF 融合与去重
+-> Top-5 证据注入 Qwen Prompt
+-> Qwen2.5 生成回答
+-> 前端展示回答与引用来源
+```
+
+#### 本版本检索指标
+
+以下结果使用 cMedQA2 完整 test 4,000 条问题，在 226,266 条回答的全语料上检索，Top-5 证据用于 RAG。
+
+| 检索方式 | Recall@1 | Recall@5 | Recall@10 |
+|---|---:|---:|---:|
+| Dense（v1.2 同口径对照） | 12.225% | 20.825% | 24.925% |
+| Lexical（FTS5/BM25） | 10.525% | 14.950% | 17.400% |
+| Multi-channel（RRF） | **13.925%** | **21.425%** | **25.325%** |
+
+多通道检索相对 Dense 对照：
+
+- Recall@1 提升 1.700 个百分点。
+- Recall@5 提升 0.600 个百分点。
+- Recall@10 提升 0.400 个百分点。
+
+词法通道单独使用时低于稠密通道，但提供了互补候选；融合后三项 Recall 均高于单一 Dense。
+
+7B 端到端生成评测曾在服务器共享 GPU 上运行，v1.2 Dense 基线完成 2,975/4,000 条后按要求暂停。因此当前不提供 v1.3 的回答级 Citation Precision/Recall/F1，待服务器空闲后继续完整评测。Accuracy、Hallucination Rate 和 Refusal Accuracy 仍受 cMedQA2 标签范围限制，不以代理指标冒充。
+
+#### 构建生产词法索引
+
+生产前端使用 `cmedqa2.sqlite` 中的问答分块：
+
+```powershell
+cd D:\Medical_QA
+python .\scripts\build_lexical_index.py `
+  --source-db .\artifacts\cmedqa2\cmedqa2.sqlite `
+  --source-table chunks `
+  --id-column row_id `
+  --text-columns question,answer `
+  --output .\artifacts\cmedqa2\cmedqa2.lexical.sqlite
+```
+
+#### 构建评测词法索引
+
+回答评测使用 226,266 条回答语料：
+
+```powershell
+python .\scripts\build_lexical_index.py `
+  --source-db .\artifacts\cmedqa2\cmedqa2.eval_answers.sqlite `
+  --source-table answers `
+  --id-column row_id `
+  --text-columns answer `
+  --output .\artifacts\cmedqa2\cmedqa2.eval_answers.lexical.sqlite
+```
+
+#### 生成完整测试案例
+
+```powershell
+python .\scripts\build_eval_cases.py --count 4000
+```
+
+默认生成：
+
+```text
+artifacts/evaluation/cmedqa2_test_4000.jsonl
+```
+
+#### 运行三组检索消融
+
+Dense 对照：
+
+```powershell
+python .\scripts\evaluate_naive_rag.py `
+  --cases .\artifacts\evaluation\cmedqa2_test_4000.jsonl `
+  --retrieval-mode dense `
+  --retrieval-only `
+  --bge-model-path D:\Medical_Models\bge-small-zh-v1.5 `
+  --bge-device cuda `
+  --version v1.2.0-full-dense `
+  --output .\artifacts\evaluation\v1.2.0_full_dense_retrieval.jsonl `
+  --metrics .\artifacts\evaluation\v1.2.0_full_dense_retrieval_metrics.json
+```
+
+词法检索：
+
+```powershell
+python .\scripts\evaluate_naive_rag.py `
+  --cases .\artifacts\evaluation\cmedqa2_test_4000.jsonl `
+  --retrieval-mode lexical `
+  --retrieval-only `
+  --version v1.3.0-full-lexical `
+  --output .\artifacts\evaluation\v1.3.0_full_lexical_retrieval.jsonl `
+  --metrics .\artifacts\evaluation\v1.3.0_full_lexical_retrieval_metrics.json
+```
+
+多通道融合：
+
+```powershell
+python .\scripts\evaluate_naive_rag.py `
+  --cases .\artifacts\evaluation\cmedqa2_test_4000.jsonl `
+  --retrieval-mode multi_channel `
+  --retrieval-only `
+  --bge-model-path D:\Medical_Models\bge-small-zh-v1.5 `
+  --bge-device cuda `
+  --dense-candidates 50 `
+  --lexical-candidates 50 `
+  --rrf-k 60 `
+  --dense-weight 1.0 `
+  --lexical-weight 1.0 `
+  --version v1.3.0-full-multi-channel `
+  --output .\artifacts\evaluation\v1.3.0_full_multi_channel_retrieval.jsonl `
+  --metrics .\artifacts\evaluation\v1.3.0_full_multi_channel_retrieval_metrics.json
+```
+
+#### 运行 7B 端到端 RAG 评测
+
+服务器完整运行：
+
+```bash
+cd /workspace/Medical_QA_medical
+python scripts/evaluate_naive_rag.py \
+  --cases artifacts/evaluation/cmedqa2_test_4000.jsonl \
+  --retrieval-mode multi_channel \
+  --bge-model-path models/bge-small-zh-v1.5 \
+  --bge-device cuda \
+  --qwen-model-path models/Qwen2.5-7B-Instruct \
+  --device cuda \
+  --max-new-tokens 192 \
+  --version v1.3.0-full-multi-channel-rag \
+  --output artifacts/evaluation/v1.3.0_full_multi_channel_rag.jsonl \
+  --metrics artifacts/evaluation/v1.3.0_full_multi_channel_rag_metrics.json
+```
+
+本地 0.5B 前端或小规模验证：
+
+```powershell
+python .\scripts\evaluate_naive_rag.py `
+  --cases .\artifacts\evaluation\cmedqa2_test_4000.jsonl `
+  --retrieval-mode multi_channel `
+  --bge-model-path D:\Medical_Models\bge-small-zh-v1.5 `
+  --bge-device cuda `
+  --qwen-model-path .\models\Qwen2.5-0.5B-Instruct `
+  --device cuda `
+  --max-new-tokens 192 `
+  --limit 20 `
+  --version v1.3.0-local-smoke
+```
+
+#### 断点续跑和复用检索
+
+7B 评测中断后，使用相同输出和指标路径并添加 `--resume`：
+
+```bash
+python scripts/evaluate_naive_rag.py \
+  ... \
+  --resume
+```
+
+如果已经完成检索消融，可使用缓存排名，避免重复执行 BGE/FAISS：
+
+```bash
+python scripts/evaluate_naive_rag.py \
+  --cases artifacts/evaluation/cmedqa2_test_4000.jsonl \
+  --retrieval-mode multi_channel \
+  --reuse-retrieval artifacts/evaluation/v1.3.0_full_multi_channel_retrieval.jsonl \
+  --qwen-model-path models/Qwen2.5-7B-Instruct \
+  --device cuda \
+  --version v1.3.0-full-multi-channel-rag \
+  --output artifacts/evaluation/v1.3.0_full_multi_channel_rag.jsonl \
+  --metrics artifacts/evaluation/v1.3.0_full_multi_channel_rag_metrics.json
+```
+
+评测详情和指标文件均写入 `artifacts/`，不会进入 Git。

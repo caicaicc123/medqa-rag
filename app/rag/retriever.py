@@ -9,6 +9,8 @@ import threading
 from typing import Any, Dict, List, Optional
 
 from app.config import RetrievalOptions
+from app.rag.lexical import LexicalRetriever
+from app.rag.multi_channel import reciprocal_rank_fusion
 
 
 class RetrievalUnavailable(RuntimeError):
@@ -21,8 +23,10 @@ class MedicalRetriever:
         self.index_dir = Path(config.index_dir)
         self.index_path = self.index_dir / "cmedqa2.faiss"
         self.metadata_path = self.index_dir / "cmedqa2.sqlite"
+        self.lexical_path = self.index_dir / "cmedqa2.lexical.sqlite"
         self._model: Any = None
         self._index: Any = None
+        self._lexical: LexicalRetriever | None = None
         self._lock = threading.RLock()
 
     @property
@@ -59,6 +63,8 @@ class MedicalRetriever:
             raise RetrievalUnavailable(f"Failed to load retrieval index: {exc}") from exc
         self._model = model
         self._index = index
+        if self.config.multi_channel and self.lexical_path.is_file():
+            self._lexical = LexicalRetriever(self.lexical_path)
 
     def search(self, query: str, top_k: Optional[int] = None) -> List[Dict[str, Any]]:
         top_k = max(1, min(top_k or self.config.top_k, 20))
@@ -68,23 +74,91 @@ class MedicalRetriever:
             import numpy as np
 
             vector = np.asarray(self._model.encode([query_text]), dtype="float32")
-            scores, positions = self._index.search(vector, top_k)
+            candidate_k = top_k
+            if self.config.multi_channel and self._lexical is not None:
+                candidate_k = max(
+                    top_k,
+                    self.config.dense_candidates,
+                    self.config.lexical_candidates,
+                )
+            scores, positions = self._index.search(vector, candidate_k)
+            dense_ids = [
+                int(position)
+                for position in positions[0]
+                if int(position) >= 0
+            ]
+            dense_scores = {
+                int(position): float(score)
+                for score, position in zip(scores[0], positions[0])
+                if int(position) >= 0
+            }
+            lexical_hits = []
+            lexical_scores: Dict[int, float] = {}
+            if self.config.multi_channel and self._lexical is not None:
+                lexical_hits = self._lexical.search(
+                    query.strip(),
+                    self.config.lexical_candidates,
+                )
+                lexical_scores = {
+                    int(hit["row_id"]): float(hit["score"])
+                    for hit in lexical_hits
+                }
+
+            selected_ids = dense_ids[:top_k]
+            fused_records: Dict[int, dict] = {}
+            if lexical_hits:
+                fused = reciprocal_rank_fusion(
+                    {
+                        "dense": dense_ids,
+                        "lexical": [
+                            int(hit["row_id"]) for hit in lexical_hits
+                        ],
+                    },
+                    limit=top_k,
+                    rrf_k=self.config.rrf_k,
+                    weights={
+                        "dense": self.config.dense_weight,
+                        "lexical": self.config.lexical_weight,
+                    },
+                )
+                selected_ids = [int(item["row_id"]) for item in fused]
+                fused_records = {
+                    int(item["row_id"]): item for item in fused
+                }
 
             connection = sqlite3.connect(self.metadata_path)
             connection.row_factory = sqlite3.Row
             try:
                 rows = []
-                for score, position in zip(scores[0], positions[0]):
-                    if int(position) < 0:
-                        continue
+                for position in selected_ids:
                     record = connection.execute(
-                        "SELECT * FROM chunks WHERE row_id = ?", (int(position),)
+                        "SELECT * FROM chunks WHERE row_id = ?", (position,)
                     ).fetchone()
                     if record is None:
                         continue
+                    fused = fused_records.get(position)
                     rows.append(
                         {
-                            "score": float(score),
+                            "score": (
+                                float(fused["score"])
+                                if fused is not None
+                                else dense_scores.get(position, 0.0)
+                            ),
+                            "fusion_score": (
+                                float(fused["score"]) if fused is not None else None
+                            ),
+                            "dense_score": dense_scores.get(position),
+                            "lexical_score": lexical_scores.get(position),
+                            "retrieval_channels": (
+                                fused["retrieval_channels"]
+                                if fused is not None
+                                else ["dense"]
+                            ),
+                            "channel_ranks": (
+                                fused["channel_ranks"]
+                                if fused is not None
+                                else {"dense": dense_ids.index(position) + 1}
+                            ),
                             "doc_id": record["doc_id"],
                             "chunk_id": record["chunk_id"],
                             "question_id": record["question_id"],

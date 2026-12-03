@@ -76,6 +76,12 @@ class RetrievalOptions(BaseModel):
     device: str = "cpu"
     top_k: int = Field(default=5, ge=1, le=20)
     query_prefix: str = ""
+    multi_channel: bool = True
+    dense_candidates: int = Field(default=50, ge=5, le=500)
+    lexical_candidates: int = Field(default=50, ge=5, le=500)
+    rrf_k: int = Field(default=60, ge=1, le=1000)
+    dense_weight: float = Field(default=1.0, gt=0.0, le=10.0)
+    lexical_weight: float = Field(default=1.0, gt=0.0, le=10.0)
 
 
 class RuntimeConfig(BaseModel):

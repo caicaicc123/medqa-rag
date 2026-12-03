@@ -12,6 +12,12 @@ retrieval:
   device: cpu
   top_k: 5
   query_prefix: "为这个句子生成表示以用于检索相关文章："
+  multi_channel: true
+  dense_candidates: 50
+  lexical_candidates: 50
+  rrf_k: 60
+  dense_weight: 1.0
+  lexical_weight: 1.0
 
 models:
   local:

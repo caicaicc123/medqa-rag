@@ -166,7 +166,7 @@ function createMessageElement(message) {
     typing.innerHTML = "<i></i><i></i><i></i>";
     text.append(typing);
   } else {
-    text.textContent = message.content;
+    text.textContent = renderableMessageContent(message);
   }
   body.append(meta, text);
   if (message.citations?.length) {
@@ -188,9 +188,12 @@ function createCitationsElement(citations) {
     const title = document.createElement("strong");
     title.textContent = `[${index + 1}] ${citation.question || "医疗回答"}`;
     const meta = document.createElement("small");
-    meta.textContent = `answer_id=${citation.answer_id || "-"} · score=${Number(
+    const channels = citation.retrieval_channels?.length
+      ? citation.retrieval_channels.join(" + ")
+      : "dense";
+    meta.textContent = `answer_id=${citation.answer_id || "-"} · ${channels} · score=${Number(
       citation.score || 0,
-    ).toFixed(3)}`;
+    ).toFixed(4)}`;
     const text = document.createElement("p");
     text.textContent = citation.answer || citation.text || "";
     card.append(title, meta, text);
@@ -206,6 +209,41 @@ function addMessageElement(message) {
   elements.messageList.append(node);
   scrollToBottom(true);
   return node;
+}
+
+function stripPromptEcho(content) {
+  let text = (content || "")
+    .replace(/&#x20;|&nbsp;/gi, " ")
+    .replace(/^\s+/, "");
+  if (/^用户问题\s*[:：]/.test(text)) {
+    const answerMatch = text.match(/(?:^|\n)\s*(?:回答|答复)\s*[:：]\s*/);
+    if (answerMatch) {
+      text = text.slice(answerMatch.index + answerMatch[0].length);
+    } else {
+      text = text
+        .replace(/^用户问题\s*[:：][^\n]*\n?/, "")
+        .replace(/^\s*(?:回答|答复)\s*[:：]\s*/, "");
+    }
+  } else {
+    text = text.replace(/^\s*(?:回答|答复)\s*[:：]\s*/, "");
+  }
+  return text.trimStart();
+}
+
+function renderableMessageContent(message) {
+  if (message.role !== "assistant") {
+    return message.content || "";
+  }
+  const cleaned = stripPromptEcho(message.content)
+    .replace(/[ \t]*\[\d+\][ \t]*/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([，。！？；：,.!?;:])/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!cleaned && !message.pending && (message.content || "").trim()) {
+    return "模型未返回有效作答，请查看下方引用来源。";
+  }
+  return cleaned;
 }
 
 async function loadModels() {
@@ -434,8 +472,11 @@ function updateAndReturnMessage(message, existingNode) {
         typing.innerHTML = "<i></i><i></i><i></i>";
         text.replaceChildren(typing);
       }
-    } else if (text.textContent !== message.content) {
-      text.textContent = message.content;
+    } else {
+      const renderedContent = renderableMessageContent(message);
+      if (text.textContent !== renderedContent) {
+        text.textContent = renderedContent;
+      }
     }
   }
 

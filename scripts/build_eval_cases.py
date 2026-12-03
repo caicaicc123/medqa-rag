@@ -1,4 +1,4 @@
-"""Build a deterministic cMedQA2 test subset for end-to-end QA evaluation."""
+"""Build deterministic cMedQA2 test cases for end-to-end QA evaluation."""
 
 from __future__ import annotations
 
@@ -25,21 +25,26 @@ def main() -> None:
         "--processed-dir",
         default=str(ROOT / "data" / "processed" / "cMedQA2"),
     )
-    parser.add_argument("--count", type=int, default=500)
+    parser.add_argument("--count", type=int, default=4000)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument(
-        "--output",
-        default=str(
-            ROOT / "artifacts" / "evaluation" / "cmedqa2_test_500.jsonl"
-        ),
-    )
-    parser.add_argument(
-        "--manifest",
-        default=str(ROOT / "reports" / "metrics" / "eval_set_v1.json"),
-    )
+    parser.add_argument("--output", default=None)
+    parser.add_argument("--manifest", default=None)
     args = parser.parse_args()
 
     processed = Path(args.processed_dir).resolve()
+    output = (
+        Path(args.output).resolve()
+        if args.output
+        else ROOT
+        / "artifacts"
+        / "evaluation"
+        / f"cmedqa2_test_{args.count}.jsonl"
+    )
+    manifest_path = (
+        Path(args.manifest).resolve()
+        if args.manifest
+        else output.with_name(f"{output.stem}_manifest.json")
+    )
     questions = {
         row["question_id"]: row["content"]
         for row in iter_jsonl(processed / "questions.jsonl")
@@ -69,7 +74,6 @@ def main() -> None:
     rng = random.Random(args.seed)
     question_ids = sorted(rng.sample(eligible, args.count), key=int)
 
-    output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", encoding="utf-8", newline="\n") as handle:
         for question_id in question_ids:
@@ -89,7 +93,7 @@ def main() -> None:
             )
 
     manifest = {
-        "name": "cmedqa2_test_500",
+        "name": f"cmedqa2_test_{args.count}",
         "split": "test",
         "count": args.count,
         "seed": args.seed,
@@ -97,7 +101,6 @@ def main() -> None:
         "source": "cMedQA2",
         "output": str(output),
     }
-    manifest_path = Path(args.manifest).resolve()
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2),
