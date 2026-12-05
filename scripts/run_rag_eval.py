@@ -6,6 +6,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import time
@@ -25,6 +26,7 @@ from app.rag.naive_rag import (  # noqa: E402
     cited_answer_ids,
     clean_generated_answer,
 )
+from app.prompt import build_system_prompt  # noqa: E402
 
 
 def iter_jsonl(path: Path) -> Iterator[Dict[str, Any]]:
@@ -44,6 +46,44 @@ def prf(predicted: Set[str], gold: Set[str]) -> tuple[float, float, float, int]:
         else 0.0
     )
     return precision, recall, f1, tp
+
+
+def tokenize_for_rouge(text: str) -> List[str]:
+    normalized = re.sub(r"\s+", "", text or "")
+    return list(normalized)
+
+
+def rouge_l_score(prediction: str, references: Sequence[str]) -> float | None:
+    if not references:
+        return None
+    predicted = tokenize_for_rouge(prediction)
+    if not predicted:
+        return 0.0
+    best = 0.0
+    for reference in references:
+        expected = tokenize_for_rouge(reference)
+        if not expected:
+            continue
+        previous = [0] * (len(expected) + 1)
+        for predicted_token in predicted:
+            current = [0]
+            for index, expected_token in enumerate(expected, start=1):
+                if predicted_token == expected_token:
+                    current.append(previous[index - 1] + 1)
+                else:
+                    current.append(max(previous[index], current[-1]))
+            previous = current
+        lcs = previous[-1]
+        if lcs:
+            precision = lcs / len(predicted)
+            recall = lcs / len(expected)
+            score = (
+                2 * precision * recall / (precision + recall)
+                if precision + recall
+                else 0.0
+            )
+            best = max(best, score)
+    return best
 
 
 def load_resume_details(path: Path) -> Dict[str, Dict[str, Any]]:
@@ -151,22 +191,47 @@ def aggregate_metrics(
 ) -> Dict[str, Any]:
     if not details:
         raise ValueError("No evaluation details were produced")
+    retrieval_rows = [
+        row
+        for row in details
+        if row.get("retrieval_recall_at_1") is not None
+    ]
     metrics: Dict[str, Any] = {
         "accuracy": None,
-        "retrieval_recall_at_1": float(
-            np.mean([row["retrieval_recall_at_1"] for row in details])
-        ),
-        "retrieval_recall_at_5": float(
-            np.mean([row["retrieval_recall_at_5"] for row in details])
-        ),
-        "retrieval_recall_at_10": float(
-            np.mean([row["retrieval_recall_at_10"] for row in details])
-        ),
-        "avg_retrieval_latency_seconds": float(
-            np.mean([row["retrieval_latency_seconds"] for row in details])
-        ),
+        "retrieval_recall_at_1": None,
+        "retrieval_recall_at_5": None,
+        "retrieval_recall_at_10": None,
+        "avg_retrieval_latency_seconds": None,
         "hallucination_rate": None,
     }
+    if retrieval_rows:
+        metrics.update(
+            {
+                "retrieval_recall_at_1": float(
+                    np.mean(
+                        [row["retrieval_recall_at_1"] for row in retrieval_rows]
+                    )
+                ),
+                "retrieval_recall_at_5": float(
+                    np.mean(
+                        [row["retrieval_recall_at_5"] for row in retrieval_rows]
+                    )
+                ),
+                "retrieval_recall_at_10": float(
+                    np.mean(
+                        [row["retrieval_recall_at_10"] for row in retrieval_rows]
+                    )
+                ),
+                "avg_retrieval_latency_seconds": float(
+                    np.mean(
+                        [
+                            row["retrieval_latency_seconds"]
+                            for row in retrieval_rows
+                        ]
+                    )
+                ),
+            }
+        )
     if retrieval_only:
         metrics.update(
             {
@@ -179,49 +244,90 @@ def aggregate_metrics(
                 "answer_nonempty_rate": None,
                 "invalid_citation_rate": None,
                 "avg_generation_latency_seconds": None,
+                "rouge_l": None,
             }
         )
         return metrics
 
-    predicted_total = sum(row["predicted_citation_count"] for row in details)
-    gold_total = sum(row["gold_answer_count"] for row in details)
-    true_positive_total = sum(
-        row["citation_true_positives"] for row in details
-    )
-    micro_precision = (
-        true_positive_total / predicted_total if predicted_total else 0.0
-    )
-    micro_recall = true_positive_total / gold_total if gold_total else 0.0
-    micro_f1 = (
-        2 * micro_precision * micro_recall / (micro_precision + micro_recall)
-        if micro_precision + micro_recall
-        else 0.0
-    )
     metrics.update(
         {
-            "citation_precision": float(
-                np.mean([row["citation_precision"] for row in details])
-            ),
-            "citation_recall": float(
-                np.mean([row["citation_recall"] for row in details])
-            ),
-            "citation_f1": float(
-                np.mean([row["citation_f1"] for row in details])
-            ),
-            "citation_precision_micro": micro_precision,
-            "citation_recall_micro": micro_recall,
-            "citation_f1_micro": micro_f1,
+            "citation_precision": None,
+            "citation_recall": None,
+            "citation_f1": None,
+            "citation_precision_micro": None,
+            "citation_recall_micro": None,
+            "citation_f1_micro": None,
             "answer_nonempty_rate": float(
                 np.mean([row["answer_nonempty"] for row in details])
             ),
-            "invalid_citation_rate": float(
-                np.mean([row["no_valid_citation"] for row in details])
-            ),
+            "invalid_citation_rate": None,
             "avg_generation_latency_seconds": float(
                 np.mean([row["generation_latency_seconds"] for row in details])
             ),
+            "rouge_l": None,
         }
     )
+    citation_rows = [
+        row for row in details if row.get("citation_precision") is not None
+    ]
+    if citation_rows:
+        predicted_total = sum(
+            row["predicted_citation_count"] for row in citation_rows
+        )
+        gold_total = sum(row["gold_answer_count"] for row in citation_rows)
+        true_positive_total = sum(
+            row["citation_true_positives"] for row in citation_rows
+        )
+        micro_precision = (
+            true_positive_total / predicted_total if predicted_total else 0.0
+        )
+        micro_recall = true_positive_total / gold_total if gold_total else 0.0
+        micro_f1 = (
+            2
+            * micro_precision
+            * micro_recall
+            / (micro_precision + micro_recall)
+            if micro_precision + micro_recall
+            else 0.0
+        )
+        metrics.update(
+            {
+                "citation_precision": float(
+                    np.mean(
+                        [
+                            row["citation_precision"]
+                            for row in citation_rows
+                        ]
+                    )
+                ),
+                "citation_recall": float(
+                    np.mean(
+                        [row["citation_recall"] for row in citation_rows]
+                    )
+                ),
+                "citation_f1": float(
+                    np.mean([row["citation_f1"] for row in citation_rows])
+                ),
+                "citation_precision_micro": micro_precision,
+                "citation_recall_micro": micro_recall,
+                "citation_f1_micro": micro_f1,
+                "invalid_citation_rate": float(
+                    np.mean(
+                        [
+                            row["no_valid_citation"]
+                            for row in citation_rows
+                        ]
+                    )
+                ),
+            }
+        )
+    rouge_values = [
+        row["rouge_l"]
+        for row in details
+        if row.get("rouge_l") is not None
+    ]
+    if rouge_values:
+        metrics["rouge_l"] = float(np.mean(rouge_values))
     return metrics
 
 
@@ -249,8 +355,13 @@ def main() -> None:
     parser.add_argument("--qwen-model-path", default=None)
     parser.add_argument("--qwen-model-id", default="Qwen/Qwen2.5-7B-Instruct")
     parser.add_argument(
+        "--adapter-path",
+        default=None,
+        help="Optional PEFT LoRA adapter directory.",
+    )
+    parser.add_argument(
         "--retrieval-mode",
-        choices=["dense", "lexical", "multi_channel"],
+        choices=["none", "dense", "lexical", "multi_channel"],
         default="multi_channel",
     )
     parser.add_argument("--limit", type=int, default=None)
@@ -288,6 +399,12 @@ def main() -> None:
 
     if not args.retrieval_only and not args.qwen_model_path:
         parser.error("--qwen-model-path is required unless --retrieval-only is set")
+    if args.retrieval_only and args.retrieval_mode == "none":
+        parser.error("--retrieval-only cannot be used with --retrieval-mode none")
+    if args.reuse_retrieval and args.retrieval_mode == "none":
+        parser.error("--reuse-retrieval cannot be used with --retrieval-mode none")
+    if args.adapter_path and not Path(args.adapter_path).is_dir():
+        parser.error(f"Adapter directory not found: {args.adapter_path}")
 
     cases = list(iter_jsonl(Path(args.cases).resolve()))
     if args.limit is not None:
@@ -362,8 +479,13 @@ def main() -> None:
         torch.manual_seed(42)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(42)
+        tokenizer_source = args.qwen_model_path
+        if args.adapter_path:
+            adapter_tokenizer = Path(args.adapter_path) / "tokenizer_config.json"
+            if adapter_tokenizer.is_file():
+                tokenizer_source = args.adapter_path
         tokenizer = AutoTokenizer.from_pretrained(
-            args.qwen_model_path,
+            tokenizer_source,
             local_files_only=True,
             trust_remote_code=False,
             use_fast=True,
@@ -434,12 +556,25 @@ def main() -> None:
             model.to(args.device)
         if args.load_in_4bit and args.cpu_offload_layers > 0:
             model.model.rotary_emb.to(0)
+        if args.adapter_path:
+            try:
+                from peft import PeftModel
+            except ImportError as exc:
+                raise SystemExit(
+                    "Install peft before loading a LoRA adapter."
+                ) from exc
+            model = PeftModel.from_pretrained(model, args.adapter_path)
         model.eval()
 
     completed = load_resume_details(output_path) if args.resume else {}
     resumed_count = len(completed)
-    connection = sqlite3.connect(metadata_path)
-    connection.row_factory = sqlite3.Row
+    connection = (
+        sqlite3.connect(metadata_path)
+        if args.retrieval_mode != "none"
+        else None
+    )
+    if connection is not None:
+        connection.row_factory = sqlite3.Row
     mode = "a" if args.resume and output_path.is_file() else "w"
     retrieval_times = []
     generated_count = 0
@@ -451,33 +586,41 @@ def main() -> None:
                 if question_id in completed:
                     continue
 
-                cached = retrieval_cache.get(question_id)
-                if cached is not None:
-                    ranked = cached["retrieval_hits"]
-                    retrieval_time = float(
-                        cached.get("retrieval_latency_seconds", 0.0)
-                    )
+                if args.retrieval_mode == "none":
+                    ranked = []
+                    retrieval_time = None
                 else:
-                    retrieval_started = time.perf_counter()
-                    ranked = rank_row_ids(
-                        case["question"],
-                        retrieval_mode=args.retrieval_mode,
-                        top_k=args.top_k,
-                        bge=bge,
-                        faiss_index=faiss_index,
-                        lexical=lexical,
-                        query_prefix=args.query_prefix,
-                        dense_candidates=args.dense_candidates,
-                        lexical_candidates=args.lexical_candidates,
-                        rrf_k=args.rrf_k,
-                        dense_weight=args.dense_weight,
-                        lexical_weight=args.lexical_weight,
-                    )
-                    retrieval_time = time.perf_counter() - retrieval_started
-                retrieval_times.append(retrieval_time)
+                    cached = retrieval_cache.get(question_id)
+                    if cached is not None:
+                        ranked = cached["retrieval_hits"]
+                        retrieval_time = float(
+                            cached.get("retrieval_latency_seconds", 0.0)
+                        )
+                    else:
+                        retrieval_started = time.perf_counter()
+                        ranked = rank_row_ids(
+                            case["question"],
+                            retrieval_mode=args.retrieval_mode,
+                            top_k=args.top_k,
+                            bge=bge,
+                            faiss_index=faiss_index,
+                            lexical=lexical,
+                            query_prefix=args.query_prefix,
+                            dense_candidates=args.dense_candidates,
+                            lexical_candidates=args.lexical_candidates,
+                            rrf_k=args.rrf_k,
+                            dense_weight=args.dense_weight,
+                            lexical_weight=args.lexical_weight,
+                        )
+                        retrieval_time = time.perf_counter() - retrieval_started
+                    retrieval_times.append(retrieval_time)
 
                 ranked_row_ids = [int(hit["row_id"]) for hit in ranked]
-                answer_rows = fetch_answers(connection, ranked_row_ids)
+                answer_rows = (
+                    fetch_answers(connection, ranked_row_ids)
+                    if connection is not None
+                    else {}
+                )
                 ranked_answers = [
                     answer_rows[row_id]
                     for row_id in ranked_row_ids
@@ -485,10 +628,14 @@ def main() -> None:
                 ]
                 ranked_ids = [str(row["answer_id"]) for row in ranked_answers]
                 gold_ids = set(str(value) for value in case["gold_answer_ids"])
-                recall_at = {
-                    k: float(bool(set(ranked_ids[:k]) & gold_ids))
-                    for k in (1, 5, 10)
-                }
+                recall_at = (
+                    {
+                        k: float(bool(set(ranked_ids[:k]) & gold_ids))
+                        for k in (1, 5, 10)
+                    }
+                    if args.retrieval_mode != "none"
+                    else {1: None, 5: None, 10: None}
+                )
 
                 evidence = [
                     {
@@ -531,10 +678,22 @@ def main() -> None:
                         }
                     )
                 else:
-                    messages = build_rag_messages(
-                        [{"role": "user", "content": case["question"]}],
-                        evidence,
-                    )
+                    if args.retrieval_mode == "none":
+                        messages = [
+                            {
+                                "role": "system",
+                                "content": build_system_prompt(),
+                            },
+                            {
+                                "role": "user",
+                                "content": case["question"],
+                            },
+                        ]
+                    else:
+                        messages = build_rag_messages(
+                            [{"role": "user", "content": case["question"]}],
+                            evidence,
+                        )
                     prompt = tokenizer.apply_chat_template(
                         messages,
                         tokenize=False,
@@ -564,23 +723,51 @@ def main() -> None:
                         answer,
                         question=case["question"],
                     )
-                    predicted_ids = set(cited_answer_ids(answer, evidence))
-                    precision, recall, f1, tp = prf(predicted_ids, gold_ids)
-                    detail.update(
-                        {
-                            "answer": answer,
-                            "predicted_citation_ids": sorted(predicted_ids),
-                            "citation_precision": precision,
-                            "citation_recall": recall,
-                            "citation_f1": f1,
-                            "citation_true_positives": tp,
-                            "predicted_citation_count": len(predicted_ids),
-                            "gold_answer_count": len(gold_ids),
-                            "answer_nonempty": bool(answer),
-                            "no_valid_citation": not bool(predicted_ids),
-                            "generation_latency_seconds": generation_time,
-                        }
-                    )
+                    reference_answers = [
+                        str(value)
+                        for value in case.get("reference_answers", [])
+                        if value
+                    ]
+                    rouge_l = rouge_l_score(answer, reference_answers)
+                    if args.retrieval_mode == "none":
+                        detail.update(
+                            {
+                                "answer": answer,
+                                "predicted_citation_ids": [],
+                                "citation_precision": None,
+                                "citation_recall": None,
+                                "citation_f1": None,
+                                "citation_true_positives": 0,
+                                "predicted_citation_count": 0,
+                                "gold_answer_count": len(gold_ids),
+                                "answer_nonempty": bool(answer),
+                                "no_valid_citation": None,
+                                "generation_latency_seconds": generation_time,
+                                "rouge_l": rouge_l,
+                            }
+                        )
+                    else:
+                        predicted_ids = set(cited_answer_ids(answer, evidence))
+                        precision, recall, f1, tp = prf(
+                            predicted_ids,
+                            gold_ids,
+                        )
+                        detail.update(
+                            {
+                                "answer": answer,
+                                "predicted_citation_ids": sorted(predicted_ids),
+                                "citation_precision": precision,
+                                "citation_recall": recall,
+                                "citation_f1": f1,
+                                "citation_true_positives": tp,
+                                "predicted_citation_count": len(predicted_ids),
+                                "gold_answer_count": len(gold_ids),
+                                "answer_nonempty": bool(answer),
+                                "no_valid_citation": not bool(predicted_ids),
+                                "generation_latency_seconds": generation_time,
+                                "rouge_l": rouge_l,
+                            }
+                        )
                     generated_count += 1
 
                 completed[question_id] = detail
@@ -601,15 +788,23 @@ def main() -> None:
                         flush=True,
                     )
     finally:
-        connection.close()
+        if connection is not None:
+            connection.close()
         if lexical is not None:
             lexical.close()
 
     details = [completed[str(case["question_id"])] for case in cases]
+    adapter_name = "lora" if args.adapter_path else "base"
+    configuration = (
+        f"{adapter_name}_no_rag"
+        if args.retrieval_mode == "none"
+        else f"{adapter_name}_{args.retrieval_mode}_rag"
+    )
     metrics = {
         "version": args.version,
-        "configuration": f"{args.retrieval_mode}_rag",
+        "configuration": configuration,
         "model": None if args.retrieval_only else args.qwen_model_id,
+        "adapter_path": args.adapter_path,
         "test_set": Path(args.cases).stem,
         "n_samples": len(details),
         "retrieval_top_k": args.top_k,
@@ -624,8 +819,13 @@ def main() -> None:
         "metrics": aggregate_metrics(details, args.retrieval_only),
         "metric_scope": {
             "accuracy": "not computed; no free-form answer labels",
-            "citation": "model-emitted [n] markers mapped to cMedQA2 answer IDs",
+            "citation": (
+                "N/A: no retrieval evidence in no-RAG mode"
+                if args.retrieval_mode == "none"
+                else "model-emitted [n] markers mapped to cMedQA2 answer IDs"
+            ),
             "hallucination_rate": "not computed; no hallucination labels",
+            "rouge_l": "maximum character-level ROUGE-L over reference answers",
         },
         "evaluation_parameters": {
             "retrieval_only": args.retrieval_only,
@@ -635,6 +835,7 @@ def main() -> None:
             ),
             "load_in_4bit": args.load_in_4bit,
             "cpu_offload_layers": args.cpu_offload_layers,
+            "adapter_path": args.adapter_path,
         },
         "resumed_samples": resumed_count,
         "generated_samples": generated_count,
