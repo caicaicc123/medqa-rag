@@ -48,11 +48,11 @@ python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-浏览器打开 `http://127.0.0.1:8000`。首次对话会按需加载所选 Qwen 模型。
+浏览器打开 `http://127.0.0.1:8000`。
 
 ## cMedQA2 数据处理
 
-原始数据位于 `data/cMedQA2/`，不进入 Git。完整处理流程：
+原始数据位于 `data/cMedQA2/`，不进入 Git。处理流程：
 
 ```powershell
 $env:PYTHONPATH = "D:\Medical_QA"
@@ -70,15 +70,14 @@ python .\scripts\build_answer_eval_index.py --device cuda --batch-size 128
 - 去重后 186,504 个有效 QA 文档和检索分块。
 - 使用 cMedQA2 官方 dev/test 候选标签，在 226,266 条回答全语料上评估。
 
-数据处理和许可证说明见 `data/README.md`。
 
 ## RAG 索引与评测脚本
 
-后续 RAG 版本共用这里的索引构建、评测集、评测命令和断点续跑方法。版本记录中只说明该版本使用的参数和结果。
+后续 RAG 版本共用这里的评测集、评测命令。
 
 ### 版本实验入口
 
-服务器镜像中可直接按阶段运行：
+可直接按阶段运行：
 
 ```bash
 bash v1.1_retrieval.sh
@@ -107,8 +106,6 @@ DEVICE=cuda \
 MAX_NEW_TOKENS=192 \
 bash v1.3_multi_channel_rag.sh
 ```
-
-脚本会把旧的平铺评测文件自动复制到对应版本目录，因此已有的 v1.2 基线断点仍可继续使用。
 
 ### 双通道索引
 
@@ -167,7 +164,7 @@ artifacts/evaluation/cmedqa2_test_4000.jsonl
 | `--retrieval-mode multi_channel` | Dense + Lexical + RRF |
 | `--retrieval-only` | 只计算检索指标，不加载 Qwen |
 
-多通道检索评测模板：
+多通道检索评测：
 
 ```powershell
 python .\scripts\run_rag_eval.py `
@@ -206,8 +203,6 @@ python scripts/run_rag_eval.py \
   --metrics artifacts/evaluation/v1.3.0_full_multi_channel_rag_metrics.json
 ```
 
-本地 0.5B 验证时，将模型路径改为 `.\models\Qwen2.5-0.5B-Instruct`，并可增加 `--limit 20` 做小规模检查。
-
 ### 断点续跑
 
 端到端评测每完成一条就写入 JSONL。中断后使用相同输出路径并添加 `--resume`：
@@ -217,8 +212,6 @@ python scripts/run_rag_eval.py \
   ... \
   --resume
 ```
-
-评测详情和指标文件均写入 `artifacts/`，不会进入 Git。
 
 ## 版本记录
 
@@ -360,7 +353,7 @@ test评估问题：4,000
 - 前端引用来源卡片显示检索通道，例如 `dense + lexical`。
 - 新增 dense、lexical、multi-channel 三种评测模式。
 - 评测支持逐条落盘、`--resume` 断点续跑和复用已有检索排序。
-- 调整 RAG Prompt：避免模型把已提供证据误判为“没有证据”，并清理 Prompt 标签回显。
+- 调整 RAG Prompt：避免模型把已提供证据误判为没有证据，并清理 Prompt 标签回显。
 - 回答正文不显示 `[n]` 编号，引用编号只在下方来源卡片显示。
 
 #### 本版本检索流程
@@ -393,7 +386,7 @@ test评估问题：4,000
 
 词法通道单独使用时低于稠密通道，但提供了互补候选；融合后三项 Recall 均高于单一 Dense。
 
-7B 端到端生成评测曾在服务器共享 GPU 上运行，v1.2 Dense 基线完成 2,975/4,000 条后按要求暂停。因此当前不提供 v1.3 的回答级 Citation Precision/Recall/F1，待服务器空闲后继续完整评测。Accuracy、Hallucination Rate 和 Refusal Accuracy 仍受 cMedQA2 标签范围限制，不以代理指标冒充。
+当前不提供 v1.3 的回答级 Citation Precision/Recall/F1，服务器空闲后继续补充。
 
 #### 回答级模型结果
 
@@ -406,16 +399,13 @@ test评估问题：4,000
 
 0.5B 在 Windows、RTX 3050 Laptop 4 GB 环境完成评测。由于本机 PyTorch 版本为 2.1.0，低于 SDPA 所需的 2.1.1，评测器自动回退到 eager attention。
 
-0.5B 虽然有 99.75% 的回答非空，但有 61.125% 的回答没有产生有效引用，说明本地小模型的主要瓶颈是指令遵循和引用能力。该结果只用于本机流程验证，不能与服务器 7B 的回答质量直接比较。
+0.5B 虽然有 99.75% 的回答非空，但有 61.125% 的回答没有产生有效引用，说明本地小模型的主要瓶颈是指令遵循和引用能力。
 
-7B 端到端结果待服务器共享 GPU 空闲后补齐。Accuracy、Hallucination Rate 和 Refusal Accuracy 仍受 cMedQA2 标签范围限制，不以代理指标冒充。
+7B 端到端结果在服务器 GPU 空闲后补齐。
 
 #### 本版本运行方式
 
-测试集、索引构建、通用评测命令和断点续跑方法见
-[RAG 索引与评测脚本](#rag-索引与评测脚本)。
-
-本版本在此基础上仅需指定：
+本版本需指定：
 
 ```text
 --retrieval-mode multi_channel
@@ -425,7 +415,3 @@ test评估问题：4,000
 --dense-weight 1.0
 --lexical-weight 1.0
 ```
-
-Dense 对照使用 `--retrieval-mode dense`，词法消融使用
-`--retrieval-mode lexical`。完整回答评测使用多通道生成的
-`retrieval_hits` 作为 `--reuse-retrieval` 输入，避免重复执行检索。
