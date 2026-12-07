@@ -46,7 +46,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="MediQwen 医疗对话系统",
-    version="1.3.0",
+    version="1.4.0",
     description="支持本地小模型与服务器大模型切换的 Qwen 医疗对话服务",
     lifespan=lifespan,
 )

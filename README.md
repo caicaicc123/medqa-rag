@@ -7,7 +7,7 @@
 - 在网页右上角切换模型；同一时间只在内存中保留一个模型，切换时自动卸载旧模型。
 - 对话通过 NDJSON 流式返回，模型按需加载，不依赖 Ollama 或任何在线推理 API。
 - 服务器离线时直接从 `config/models.yaml` 指定的本地目录加载权重。
-- 当前版本：`v1.3.0`，包含 cMedQA2 稠密/词法双通道检索、RRF 融合、多通道 RAG 和版本评估工具。
+- 当前版本：`v1.4.0`，包含 Qwen2.5-0.5B 医疗 LoRA 训练、无 RAG 推理与 Base/LoRA 对照评测。
 
 > 医疗安全：项目内置了风险分级、避免确诊和处方、急症就医提示，但它仍不能替代医生诊断，也不能直接用于临床决策。
 
@@ -30,10 +30,13 @@ D:\Medical_QA
 │  ├─ build_answer_eval_index.py 构建回答评测索引
 │  ├─ build_lexical_index.py  构建中文FTS5词法索引
 │  ├─ build_eval_cases.py     生成问答评测样本
-│  └─ run_rag_eval.py         统一RAG评测入口
+│  ├─ train_lora.py           Qwen医疗问答LoRA训练
+│  └─ run_rag_eval.py         统一RAG/无RAG评测入口
 ├─ v1.1_retrieval.sh          稠密检索基线
 ├─ v1.2_naive_rag.sh          Naive RAG实验
 ├─ v1.3_multi_channel_rag.sh  多通道RAG实验
+├─ v1.4_lora_train.sh         纯LoRA训练
+├─ v1.4_lora_eval.sh          LoRA无RAG评测
 ├─ data\                      原始数据和可重建处理产物，不进入Git
 ├─ artifacts\                 FAISS索引和元数据，不进入Git
 └─ models\                    Qwen模型目录，不进入Git
@@ -414,4 +417,79 @@ test评估问题：4,000
 --rrf-k 60
 --dense-weight 1.0
 --lexical-weight 1.0
+```
+
+### v1.4.0（2026-12-07）
+
+本版本使用 cMedQA2 完整训练集正样本对 Qwen2.5-0.5B-Instruct 进行医疗问答 LoRA 监督微调，并在无 RAG 条件下比较 Base 与 LoRA 模型的回答效果。
+
+#### 本版本内容
+
+- 使用 188,490 个训练集正样本 QA 对完成 1 个 epoch LoRA/SFT。
+- LoRA rank 为 8，alpha 为 16。
+- 目标模块为 `q_proj`、`k_proj`、`v_proj`、`o_proj`。
+- 最大训练序列长度为 384，batch size 为 1，梯度累积为 8。
+- 无 RAG 推理只输入医疗系统提示词和用户问题，不检索外部证据。
+- `run_rag_eval.py` 新增 `--retrieval-mode none` 和 `--adapter-path`。
+- 新增 Base 与 LoRA 的完整 4,000 条 test 同口径对照。
+- 新增多参考答案最大字符级 ROUGE-L 辅助指标。
+
+#### 本版本训练结果
+
+```text
+训练正样本QA对：188,490
+训练epoch：1
+最终train loss：2.79395
+LoRA可训练参数：1,081,344
+Adapter大小：约4.35 MB
+```
+
+Adapter 位于：
+
+```text
+outputs/qwen2.5-0.5b-medical-lora/
+```
+
+#### 本版本无 RAG 指标
+
+| 模型 | LoRA | 回答非空率 | ROUGE-L | 平均生成延迟 |
+|---|---|---:|---:|---:|
+| Qwen2.5-0.5B-Instruct Base | 否 | 100.00% | 11.883% | 10.4226 s |
+| Qwen2.5-0.5B-Instruct + Medical LoRA | 是 | 100.00% | **18.634%** | **4.9242 s** |
+
+LoRA 相对 Base：
+
+- ROUGE-L 提升 6.750 个百分点，相对提升约 56.8%。
+- 平均生成延迟减少 5.4984 秒。
+- 两个版本回答非空率均为 100%。
+
+无 RAG 时 Retrieval Recall、Citation Precision/Recall/F1 均为 N/A，不能填成 0。ROUGE-L 是多参考答案上的字符级重叠辅助指标，不等同于医学语义正确率；cMedQA2 没有自由文本 Accuracy 和幻觉标签，因此不报告这两项。
+
+#### 本版本运行方式
+
+完整训练：
+
+```bash
+PYTHON_BIN=python bash v1.4_lora_train.sh
+```
+
+训练中断后：
+
+```bash
+RESUME_FROM_CHECKPOINT=outputs/qwen2.5-0.5b-medical-lora/checkpoint-XXXX \
+PYTHON_BIN=python \
+bash v1.4_lora_train.sh
+```
+
+完整 4,000 条 LoRA 无 RAG 评测：
+
+```bash
+PYTHON_BIN=python bash v1.4_lora_eval.sh
+```
+
+输出目录：
+
+```text
+artifacts/experiments/v1.4_lora_no_rag/
+artifacts/experiments/v1.4_base_no_rag/
 ```
