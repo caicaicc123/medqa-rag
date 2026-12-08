@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.prompt import build_system_prompt  # noqa: E402
+from app.rag.naive_rag import build_rag_messages  # noqa: E402
 
 
 def iter_jsonl(path: Path) -> Iterator[Dict[str, Any]]:
@@ -47,12 +48,23 @@ def main() -> None:
     parser.add_argument("--learning-rate", type=float, default=2e-4)
     parser.add_argument("--num-train-epochs", type=float, default=1.0)
     parser.add_argument("--max-steps", type=int, default=-1)
+    parser.add_argument(
+        "--rag-sft-file",
+        default=None,
+        help="Use RAG-aware records containing question, answer, and evidence.",
+    )
+    parser.add_argument(
+        "--init-adapter",
+        default=None,
+        help="Continue training from an existing PEFT LoRA adapter.",
+    )
     parser.add_argument("--lora-r", type=int, default=8)
     parser.add_argument("--lora-alpha", type=int, default=16)
     parser.add_argument("--lora-dropout", type=float, default=0.05)
     parser.add_argument("--logging-steps", type=int, default=20)
     parser.add_argument("--save-steps", type=int, default=1000)
     parser.add_argument("--threads", type=int, default=6)
+    parser.add_argument("--version", default="v1.4.0")
     parser.add_argument("--resume-from-checkpoint", default=None)
     parser.add_argument(
         "--no-gradient-checkpointing",
@@ -86,20 +98,40 @@ def main() -> None:
     if hasattr(torch, "set_float32_matmul_precision"):
         torch.set_float32_matmul_precision("high")
 
-    questions = {
-        str(row["question_id"]): row["content"]
-        for row in iter_jsonl(data_dir / "questions.jsonl")
-    }
-    answers = {
-        str(row["answer_id"]): row["content"]
-        for row in iter_jsonl(data_dir / "answers.jsonl")
-    }
     records = []
-    for pair in iter_jsonl(data_dir / "train_positive_pairs.jsonl"):
-        question = questions.get(str(pair.get("question_id", "")))
-        answer = answers.get(str(pair.get("answer_id", "")))
-        if question and answer:
-            records.append((question, answer))
+    if args.rag_sft_file:
+        for row in iter_jsonl(Path(args.rag_sft_file).resolve()):
+            question = str(row.get("question") or "").strip()
+            answer = str(row.get("answer") or "").strip()
+            evidence = row.get("evidence")
+            if question and answer and isinstance(evidence, list) and evidence:
+                records.append(
+                    {
+                        "question": question,
+                        "answer": answer,
+                        "evidence": evidence,
+                    }
+                )
+    else:
+        questions = {
+            str(row["question_id"]): row["content"]
+            for row in iter_jsonl(data_dir / "questions.jsonl")
+        }
+        answers = {
+            str(row["answer_id"]): row["content"]
+            for row in iter_jsonl(data_dir / "answers.jsonl")
+        }
+        for pair in iter_jsonl(data_dir / "train_positive_pairs.jsonl"):
+            question = questions.get(str(pair.get("question_id", "")))
+            answer = answers.get(str(pair.get("answer_id", "")))
+            if question and answer:
+                records.append(
+                    {
+                        "question": question,
+                        "answer": answer,
+                        "evidence": None,
+                    }
+                )
     if not records:
         raise SystemExit("No valid training QA pairs found")
 
@@ -119,12 +151,22 @@ def main() -> None:
             return len(records)
 
         def __getitem__(self, index: int) -> Dict[str, List[int]]:
-            question, answer = records[index]
-            prompt = tokenizer.apply_chat_template(
-                [
+            record = records[index]
+            question = record["question"]
+            answer = record["answer"]
+            if record["evidence"]:
+                messages = build_rag_messages(
+                    [{"role": "user", "content": question}],
+                    record["evidence"],
+                )
+                answer = f"{answer.rstrip()} [1]"
+            else:
+                messages = [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": question},
-                ],
+                ]
+            prompt = tokenizer.apply_chat_template(
+                messages,
                 tokenize=False,
                 add_generation_prompt=True,
             )
@@ -195,17 +237,31 @@ def main() -> None:
             **load_kwargs,
         )
     model.config.use_cache = False
-    model = get_peft_model(
-        model,
-        LoraConfig(
-            r=args.lora_r,
-            lora_alpha=args.lora_alpha,
-            lora_dropout=args.lora_dropout,
-            bias="none",
-            task_type="CAUSAL_LM",
-            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
-        ),
-    )
+    if args.init_adapter:
+        from peft import PeftModel
+
+        model = PeftModel.from_pretrained(
+            model,
+            args.init_adapter,
+            is_trainable=True,
+        )
+    else:
+        model = get_peft_model(
+            model,
+            LoraConfig(
+                r=args.lora_r,
+                lora_alpha=args.lora_alpha,
+                lora_dropout=args.lora_dropout,
+                bias="none",
+                task_type="CAUSAL_LM",
+                target_modules=[
+                    "q_proj",
+                    "k_proj",
+                    "v_proj",
+                    "o_proj",
+                ],
+            ),
+        )
     if (
         not args.no_gradient_checkpointing
         and hasattr(model, "enable_input_require_grads")
@@ -256,8 +312,14 @@ def main() -> None:
     trainer.save_model(str(output_dir))
     tokenizer.save_pretrained(output_dir)
     summary = {
-        "version": "v1.4.0",
+        "version": args.version,
         "model": args.model_path,
+        "rag_sft_file": (
+            str(Path(args.rag_sft_file).resolve())
+            if args.rag_sft_file
+            else None
+        ),
+        "init_adapter": args.init_adapter,
         "train_pairs": len(records),
         "max_seq_length": args.max_seq_length,
         "lora_r": args.lora_r,
