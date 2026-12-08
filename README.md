@@ -7,7 +7,7 @@
 - 在网页右上角切换模型；同一时间只在内存中保留一个模型，切换时自动卸载旧模型。
 - 对话通过 NDJSON 流式返回，模型按需加载，不依赖 Ollama 或任何在线推理 API。
 - 服务器离线时直接从 `config/models.yaml` 指定的本地目录加载权重。
-- 当前版本：`v1.4.0`，包含 Qwen2.5-0.5B 医疗 LoRA 训练、无 RAG 推理与 Base/LoRA 对照评测。
+- 当前版本：`v1.5.0`，包含多通道 RAG、Qwen2.5-0.5B 医疗 LoRA 以及 v1.4/v1.5 完整对照评测。
 
 > 医疗安全：项目内置了风险分级、避免确诊和处方、急症就医提示，但它仍不能替代医生诊断，也不能直接用于临床决策。
 
@@ -37,6 +37,7 @@ D:\Medical_QA
 ├─ v1.3_multi_channel_rag.sh  多通道RAG实验
 ├─ v1.4_lora_train.sh         纯LoRA训练
 ├─ v1.4_lora_eval.sh          LoRA无RAG评测
+├─ v1.5_rag_lora.sh           多通道RAG+LoRA评测
 ├─ data\                      原始数据和可重建处理产物，不进入Git
 ├─ artifacts\                 FAISS索引和元数据，不进入Git
 └─ models\                    Qwen模型目录，不进入Git
@@ -492,4 +493,65 @@ PYTHON_BIN=python bash v1.4_lora_eval.sh
 ```text
 artifacts/experiments/v1.4_lora_no_rag/
 artifacts/experiments/v1.4_base_no_rag/
+```
+
+### v1.5.0（2026-12-08）
+
+本版本把已完成的多通道 RAG 与 v1.4 医疗 LoRA 结合：稠密 BGE/FAISS 通道和 FTS5/BM25 通道经 RRF 融合，Top-5 证据注入 Prompt，再由加载医疗 LoRA adapter 的 Qwen2.5-0.5B 生成回答。
+
+#### 本版本配置
+
+```text
+基础模型：Qwen/Qwen2.5-0.5B-Instruct
+LoRA：outputs/qwen2.5-0.5b-medical-lora
+稠密通道：BGE-small-zh-v1.5 + FAISS
+词法通道：SQLite FTS5/BM25
+融合方式：RRF，k=60
+候选数：Dense 50，Lexical 50，最终 Top-5
+测试集：cMedQA2完整test 4,000条
+解码：greedy，最多192个新token
+```
+
+检索排名复用 v1.3 已完成的完整 4,000 条缓存，确保 v1.4 与 v1.5 使用相同问题和生成参数。
+
+#### 本版本完整结果
+
+| 模型配置 | RAG | 回答非空率 | ROUGE-L | Citation P | Citation R | Citation F1 | 无有效引用率 | 平均生成延迟 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Base 0.5B | 否 | 100.00% | 11.883% | N/A | N/A | N/A | N/A | 10.4226 s |
+| LoRA 0.5B（v1.4） | 否 | 100.00% | **18.634%** | N/A | N/A | N/A | N/A | **4.9242 s** |
+| LoRA 0.5B（v1.5） | 多通道 Top-5 | 100.00% | 18.173% | 0.000% | 0.000% | 0.000% | 100.00% | 14.9109 s |
+
+v1.5 的多通道检索指标与 v1.3 相同：
+
+| Recall@1 | Recall@5 | Recall@10 |
+|---:|---:|---:|
+| 13.925% | 21.425% | 25.325% |
+
+#### 结果分析
+
+- v1.5 的 ROUGE-L 为 18.173%，比纯 LoRA v1.4 的 18.634% 下降 0.461 个百分点。
+- v1.5 全部 4,000 条回答都没有产生有效引用，无有效引用率为 100%。
+- 平均生成延迟从 v1.4 的 4.9242 秒增加到 14.9109 秒。
+- 检索本身没有退化，Recall@5 仍为 21.425%；瓶颈在 LoRA 模型没有按照 RAG Prompt 输出 `[n]` 引用。
+- 当前 LoRA 使用无 RAG 的 SFT 数据训练，训练目标与 v1.5 的引用生成任务不完全一致。
+
+因此，v1.5 当前没有优于 v1.4。不能因为“同时使用 RAG 和 LoRA”就宣称性能提升，后续需要：
+
+- 使用包含证据和标准引用的 RAG-aware 数据继续训练 LoRA。
+- 强化引用格式约束和引用有效性后处理。
+- 在中英文医疗问答长答案上重新评估语义准确性和引用忠实度。
+
+Accuracy 和 Hallucination Rate 仍为 N/A，因为 cMedQA2 没有自由文本答案和幻觉标签。
+
+#### 本版本运行方式
+
+```bash
+PYTHON_BIN=python bash v1.5_rag_lora.sh
+```
+
+输出目录：
+
+```text
+artifacts/experiments/v1.5_rag_lora/
 ```
