@@ -7,7 +7,29 @@
 - 在网页右上角切换模型；同一时间只在内存中保留一个模型，切换时自动卸载旧模型。
 - 对话通过 NDJSON 流式返回，模型按需加载，不依赖 Ollama 或任何在线推理 API。
 - 服务器离线时直接从 `config/models.yaml` 指定的本地目录加载权重。
-- 当前版本：`v1.5.0`，包含多通道 RAG、Qwen2.5-0.5B 医疗 LoRA 以及 v1.4/v1.5 完整对照评测。
+- 当前版本：`v1.6.0`，在多通道 RAG 和医疗 LoRA 基础上加入 RAG-aware LoRA 训练。
+
+## 核心研究结论
+
+本项目最重要的发现是：**RAG 与 LoRA 并不是简单叠加，训练目标与推理任务错位时，组合后的性能反而会下降。**
+
+在相同的 Qwen2.5-0.5B、cMedQA2 完整 test 4,000 条和多通道 RAG 配置下，v1.5 将普通医疗 LoRA 直接接入 RAG：
+
+- ROUGE-L 从纯 LoRA v1.4 的 18.634% 降至 18.173%。
+- Citation F1 为 0%，4,000 条回答全部没有产生有效引用。
+- 平均生成延迟从 4.9242 秒增加到 14.9109 秒。
+
+进一步分析发现，根因不是检索退化，而是**训练与推理目标不一致**。v1.4 LoRA 只学习“问题 → 无检索证据回答”，训练中从未见过编号证据和引用目标；推理时却突然加入 5 条 RAG 证据并要求输出 `[n]`。模型因此把证据视为分布外噪声，既不能稳定利用证据，也没有学会引用格式。
+
+针对该问题，本项目提出并实现 **RAG-aware LoRA**：在微调阶段直接使用“问题 + 5 条证据 + 带引用标准回答”训练，轮换正确证据在 `[1]`–`[5]` 中的位置，并让训练与推理共用紧凑 RAG Prompt。最终 v1.6 将 ROUGE-L 提升至 22.843%，Citation F1 提升至 6.407%，无有效引用率从 v1.5 的 100% 降至 0.325%。
+
+| 核心对照 | ROUGE-L | Citation F1 | 无有效引用率 | 平均生成延迟 |
+|---|---:|---:|---:|---:|
+| v1.4 纯医疗 LoRA，无 RAG | 18.634% | N/A | N/A | 4.9242 s |
+| v1.5 多通道 RAG + 普通 LoRA | 18.173% | 0% | 100% | 14.9109 s |
+| **v1.6 多通道 RAG + RAG-aware LoRA** | **22.843%** | **6.407%** | **0.325%** | **5.0235 s** |
+
+该结果说明，领域 RAG 系统不能只分别优化检索模型和语言模型；LoRA 的训练数据必须显式覆盖推理阶段的证据上下文和引用行为。
 
 > 医疗安全：项目内置了风险分级、避免确诊和处方、急症就医提示，但它仍不能替代医生诊断，也不能直接用于临床决策。
 
@@ -30,6 +52,7 @@ D:\Medical_QA
 │  ├─ build_answer_eval_index.py 构建回答评测索引
 │  ├─ build_lexical_index.py  构建中文FTS5词法索引
 │  ├─ build_eval_cases.py     生成问答评测样本
+│  ├─ build_rag_sft.py        构建带检索证据的RAG-aware SFT数据
 │  ├─ train_lora.py           Qwen医疗问答LoRA训练
 │  └─ run_rag_eval.py         统一RAG/无RAG评测入口
 ├─ v1.1_retrieval.sh          稠密检索基线
@@ -38,35 +61,28 @@ D:\Medical_QA
 ├─ v1.4_lora_train.sh         纯LoRA训练
 ├─ v1.4_lora_eval.sh          LoRA无RAG评测
 ├─ v1.5_rag_lora.sh           多通道RAG+LoRA评测
+├─ v1.6_build_rag_sft.sh      构建RAG-aware SFT数据
+├─ v1.6_train_rag_lora.sh     RAG-aware LoRA训练
+├─ v1.6_rag_lora_eval.sh      RAG-aware LoRA完整评测
 ├─ data\                      原始数据和可重建处理产物，不进入Git
 ├─ artifacts\                 FAISS索引和元数据，不进入Git
 └─ models\                    Qwen模型目录，不进入Git
 ```
 
-## 环境与启动
+## 环境与Web入口
 
 ```powershell
-conda activate medical_qa
-cd D:\Medical_QA
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-浏览器打开 `http://127.0.0.1:8000`。
+运行环境为 Python 3.10、PyTorch 2.1、Transformers、FAISS、PEFT 和 FastAPI，版本约束统一记录在 `requirements.txt`。模型、索引、实验脚本和底层参数说明分别位于 `models/`、`artifacts/`、根目录 Shell 入口和 `scripts/`。
 
-## cMedQA2 数据处理
+## 数据与实验入口
 
-原始数据位于 `data/cMedQA2/`，不进入 Git。处理流程：
+cMedQA2 原始数据位于 `data/cMedQA2/`，原始数据、处理产物、索引、模型权重和训练输出均不进入 Git。
 
-```powershell
-$env:PYTHONPATH = "D:\Medical_QA"
-python .\scripts\download_embedding_model.py
-python .\scripts\prepare_cmedqa.py
-python .\scripts\build_index.py --device cuda --batch-size 128
-python .\scripts\build_answer_eval_index.py --device cuda --batch-size 128
-```
-
-数据规模：
+项目使用的主要数据规模：
 
 - 120,000 个问题。
 - 226,266 个回答。
@@ -74,148 +90,18 @@ python .\scripts\build_answer_eval_index.py --device cuda --batch-size 128
 - 去重后 186,504 个有效 QA 文档和检索分块。
 - 使用 cMedQA2 官方 dev/test 候选标签，在 226,266 条回答全语料上评估。
 
+版本迭代入口统一放在项目根目录：
 
-## RAG 索引与评测脚本
-
-后续 RAG 版本共用这里的评测集、评测命令。
-
-### 版本实验入口
-
-可直接按阶段运行：
-
-```bash
-bash v1.1_retrieval.sh
-bash v1.2_naive_rag.sh
-bash v1.3_multi_channel_rag.sh
-```
-
-- `v1.1_retrieval.sh`：仅评测 Dense 检索。
-- `v1.2_naive_rag.sh`：复用 v1.1 排名进行 7B Naive RAG。
-- `v1.3_multi_channel_rag.sh`：生成多通道排名并进行 7B 多通道 RAG。
-
-每个实验的输出统一放在：
-
-```text
-artifacts/experiments/<版本名>/
-```
-
-三个入口都默认使用 `--resume`，重复运行时从断点继续。模型路径、GPU 设备和输出长度可通过环境变量覆盖：
-
-```bash
-CASES=... \
-BGE_MODEL_PATH=... \
-QWEN_MODEL_PATH=... \
-QWEN_MODEL_ID=... \
-DEVICE=cuda \
-MAX_NEW_TOKENS=192 \
-bash v1.3_multi_channel_rag.sh
-```
-
-### 双通道索引
-
-生产检索使用以下三个文件：
-
-```text
-artifacts/cmedqa2/cmedqa2.faiss
-artifacts/cmedqa2/cmedqa2.sqlite
-artifacts/cmedqa2/cmedqa2.lexical.sqlite
-```
-
-生产前端使用 186,504 个问答分块构建词法索引：
-
-```powershell
-python .\scripts\build_lexical_index.py `
-  --source-db .\artifacts\cmedqa2\cmedqa2.sqlite `
-  --source-table chunks `
-  --id-column row_id `
-  --text-columns question,answer `
-  --output .\artifacts\cmedqa2\cmedqa2.lexical.sqlite
-```
-
-回答评测还需为 226,266 条回答构建独立的词法索引：
-
-```powershell
-python .\scripts\build_lexical_index.py `
-  --source-db .\artifacts\cmedqa2\cmedqa2.eval_answers.sqlite `
-  --source-table answers `
-  --id-column row_id `
-  --text-columns answer `
-  --output .\artifacts\cmedqa2\cmedqa2.eval_answers.lexical.sqlite
-```
-
-### 评测集
-
-完整评测使用 cMedQA2 test 4,000 条问题：
-
-```powershell
-python .\scripts\build_eval_cases.py --count 4000
-```
-
-默认输出：
-
-```text
-artifacts/evaluation/cmedqa2_test_4000.jsonl
-```
-
-### 检索评测
-
-`scripts/run_rag_eval.py` 是公共底层评测入口，支持以下检索模式：
-
-| 参数 | 含义 |
+| 版本阶段 | 入口脚本 |
 |---|---|
-| `--retrieval-mode dense` | 仅 BGE + FAISS |
-| `--retrieval-mode lexical` | 仅 FTS5/BM25 |
-| `--retrieval-mode multi_channel` | Dense + Lexical + RRF |
-| `--retrieval-only` | 只计算检索指标，不加载 Qwen |
+| v1.1 Dense 检索 | `v1.1_retrieval.sh` |
+| v1.2 Naive RAG | `v1.2_naive_rag.sh` |
+| v1.3 多通道 RAG | `v1.3_multi_channel_rag.sh` |
+| v1.4 医疗 LoRA | `v1.4_lora_train.sh`、`v1.4_lora_eval.sh` |
+| v1.5 RAG + LoRA | `v1.5_rag_lora.sh` |
+| v1.6 RAG-aware LoRA | `v1.6_build_rag_sft.sh`、`v1.6_train_rag_lora.sh`、`v1.6_rag_lora_eval.sh` |
 
-多通道检索评测：
-
-```powershell
-python .\scripts\run_rag_eval.py `
-  --cases .\artifacts\evaluation\cmedqa2_test_4000.jsonl `
-  --retrieval-mode multi_channel `
-  --retrieval-only `
-  --bge-model-path D:\Medical_Models\bge-small-zh-v1.5 `
-  --bge-device cuda `
-  --dense-candidates 50 `
-  --lexical-candidates 50 `
-  --rrf-k 60 `
-  --dense-weight 1.0 `
-  --lexical-weight 1.0 `
-  --version v1.3.0-full-multi-channel `
-  --output .\artifacts\evaluation\v1.3.0_full_multi_channel_retrieval.jsonl `
-  --metrics .\artifacts\evaluation\v1.3.0_full_multi_channel_retrieval_metrics.json
-```
-
-将 `--retrieval-mode` 改为 `dense` 或 `lexical` 即可完成消融；`lexical` 模式不需要 BGE 参数。
-
-### 端到端 RAG 评测
-
-服务器使用 7B 模型时，先完成检索排序，再通过 `--reuse-retrieval` 复用排序，避免重复编码：
-
-```bash
-cd /workspace/Medical_QA_medical
-python scripts/run_rag_eval.py \
-  --cases artifacts/evaluation/cmedqa2_test_4000.jsonl \
-  --retrieval-mode multi_channel \
-  --reuse-retrieval artifacts/evaluation/v1.3.0_full_multi_channel_retrieval.jsonl \
-  --qwen-model-path models/Qwen2.5-7B-Instruct \
-  --device cuda \
-  --max-new-tokens 192 \
-  --version v1.3.0-full-multi-channel-rag \
-  --output artifacts/evaluation/v1.3.0_full_multi_channel_rag.jsonl \
-  --metrics artifacts/evaluation/v1.3.0_full_multi_channel_rag_metrics.json
-```
-
-### 断点续跑
-
-端到端评测每完成一条就写入 JSONL。中断后使用相同输出路径并添加 `--resume`：
-
-```bash
-python scripts/run_rag_eval.py \
-  ... \
-  --resume
-```
+脚本负责固定各版本的数据范围、模型路径、检索参数、解码参数和输出目录，避免因手工组合参数导致版本间口径不一致。完整实验输出统一位于 `artifacts/experiments/`。
 
 ## 版本记录
 
@@ -407,19 +293,6 @@ test评估问题：4,000
 
 7B 端到端结果在服务器 GPU 空闲后补齐。
 
-#### 本版本运行方式
-
-本版本需指定：
-
-```text
---retrieval-mode multi_channel
---dense-candidates 50
---lexical-candidates 50
---rrf-k 60
---dense-weight 1.0
---lexical-weight 1.0
-```
-
 ### v1.4.0（2026-12-07）
 
 本版本使用 cMedQA2 完整训练集正样本对 Qwen2.5-0.5B-Instruct 进行医疗问答 LoRA 监督微调，并在无 RAG 条件下比较 Base 与 LoRA 模型的回答效果。
@@ -465,35 +338,6 @@ LoRA 相对 Base：
 - 两个版本回答非空率均为 100%。
 
 无 RAG 时 Retrieval Recall、Citation Precision/Recall/F1 均为 N/A，不能填成 0。ROUGE-L 是多参考答案上的字符级重叠辅助指标，不等同于医学语义正确率；cMedQA2 没有自由文本 Accuracy 和幻觉标签，因此不报告这两项。
-
-#### 本版本运行方式
-
-完整训练：
-
-```bash
-PYTHON_BIN=python bash v1.4_lora_train.sh
-```
-
-训练中断后：
-
-```bash
-RESUME_FROM_CHECKPOINT=outputs/qwen2.5-0.5b-medical-lora/checkpoint-XXXX \
-PYTHON_BIN=python \
-bash v1.4_lora_train.sh
-```
-
-完整 4,000 条 LoRA 无 RAG 评测：
-
-```bash
-PYTHON_BIN=python bash v1.4_lora_eval.sh
-```
-
-输出目录：
-
-```text
-artifacts/experiments/v1.4_lora_no_rag/
-artifacts/experiments/v1.4_base_no_rag/
-```
 
 ### v1.5.0（2026-12-08）
 
@@ -544,14 +388,102 @@ v1.5 的多通道检索指标与 v1.3 相同：
 
 Accuracy 和 Hallucination Rate 仍为 N/A，因为 cMedQA2 没有自由文本答案和幻觉标签。
 
-#### 本版本运行方式
+### v1.6.0（2026-12-10）
 
-```bash
-PYTHON_BIN=python bash v1.5_rag_lora.sh
-```
+本版本针对 v1.5 中“模型已加载 RAG 和医疗 LoRA，但不会生成有效引用”的问题，改为在微调阶段直接训练模型的 RAG 行为。训练样本同时包含用户问题、5 条检索证据和带引用编号的标准回答，使模型在微调期间就能看到与推理阶段一致的证据结构。
 
-输出目录：
+#### 本版本内容
+
+- 从 cMedQA2 官方 train 划分构建 RAG-aware SFT 数据，不使用 test 数据参与训练。
+- 覆盖 100,000 个训练问题，生成 188,490 条训练记录。
+- 每条记录包含 1 条目标回答对应的正样本证据和 4 条真实稠密检索困难负样本。
+- 构建时排除“证据来源问题与当前训练问题相同”的候选，避免直接复制同题证据。
+- 训练时轮换正确证据的位置，使引用目标覆盖 `[1]` 至 `[5]`，避免模型只学会固定输出 `[1]`。
+- 使用紧凑 RAG Prompt 保留用户问题与全部 5 条证据；边界样本会自适应缩短单条证据，防止 512-token 截断丢失问题和引用目标。
+- 从 v1.4 医疗 LoRA adapter 继续训练，将回答生成和引用行为联合适配到 RAG 场景。
+- 新增与训练模板一致的 RAG-aware 完整 4,000 条 test 评测入口。
+
+#### 本版本训练数据
 
 ```text
-artifacts/experiments/v1.5_rag_lora/
+来源划分：cMedQA2 train
+训练问题：100,000
+训练记录：188,490
+每条证据数：5
+证据构建：BGE-small-zh-v1.5 + FAISS
+输出文件：data/processed/cMedQA2/rag_sft_train.jsonl
 ```
+
+训练数据文件约 502 MB，不进入 Git。
+
+#### 本版本训练配置
+
+```text
+基础模型：Qwen/Qwen2.5-0.5B-Instruct
+初始adapter：outputs/qwen2.5-0.5b-medical-lora
+输出adapter：outputs/qwen2.5-0.5b-medical-rag-lora
+最大序列长度：512
+batch size：1
+梯度累积：8
+优化步数：23,561
+epoch：1
+学习率：1e-4
+LoRA rank：8
+LoRA alpha：16
+目标模块：q_proj、k_proj、v_proj、o_proj
+```
+
+本机训练环境为 Windows、RTX 3050 Laptop 4 GB。由于当前 PyTorch 2.1.0 不满足 SDPA 的 2.1.1 版本要求，训练回退到 eager attention，速度慢于服务器 GPU。
+
+#### 本版本评测设计
+
+评测复用 v1.3 的完整多通道 Top-5 检索排名和 cMedQA2 完整 test 4,000 条问题，从而让 v1.4、v1.5、v1.6 使用相同问题和解码参数。需要比较的同类指标为：
+
+- 回答非空率。
+- 多参考答案字符级 ROUGE-L。
+- Citation Precision、Citation Recall 和 Citation F1。
+- 无有效引用回答率。
+- 平均检索延迟和平均生成延迟。
+
+Accuracy 和 Hallucination Rate 仍为 N/A，因为 cMedQA2 不提供自由文本准确率或幻觉标签。
+
+#### 本版本完整结果
+
+| 指标 | v1.5 RAG + 普通 LoRA | v1.6 RAG + RAG-aware LoRA |
+|---|---:|---:|
+| 回答非空率 | 100.00% | **100.00%** |
+| ROUGE-L | 18.173% | **22.843%** |
+| Citation Precision | 0.000% | **9.325%** |
+| Citation Recall | 0.000% | **5.524%** |
+| Citation F1 | 0.000% | **6.407%** |
+| 无有效引用率 | 100.00% | **0.325%** |
+| 平均生成延迟 | 14.9109 s | **5.0235 s** |
+
+检索指标与 v1.3 的完整 test 结果一致：
+
+| Recall@1 | Recall@5 | Recall@10 |
+|---:|---:|---:|
+| 13.925% | 21.425% | 25.325% |
+
+#### 结果分析
+
+- v1.6 相对 v1.5 的 ROUGE-L 提升 4.670 个百分点。
+- Citation F1 从 0 提升至 6.407%，首次形成可评估的证据引用能力。
+- 无有效引用率从 100% 降至 0.325%，引用格式问题基本解决。
+- 平均生成延迟比 v1.5 减少 9.8874 秒，接近纯 LoRA v1.4 的延迟水平。
+- v1.6 的 ROUGE-L 比无 RAG 的 v1.4 提高 4.209 个百分点，说明检索证据在正确训练后可以转化为回答收益。
+
+#### 局限性
+
+- Citation F1 仍受 Top-5 检索 Recall@5 21.425% 的上限约束，检索未命中时模型无法引用正确 gold answer。
+- 当前训练证据主要由 Dense 检索构建，而端到端评测使用多通道 RRF 排名，仍存在轻微的训练与推理证据分布差异。
+- Qwen2.5-0.5B 的回答组织能力有限，部分回答会直接复述证据原文。
+- Accuracy 和 Hallucination Rate 仍为 N/A，因为 cMedQA2 不提供自由文本准确率或幻觉标签。
+
+完整 188,490 条训练结束后，最终训练汇总 loss 为 0.36379，Adapter 位于：
+
+```text
+outputs/qwen2.5-0.5b-medical-rag-lora/
+```
+
+网页端 `local` 配置默认加载该 Adapter，并自动启用与训练一致的紧凑 RAG Prompt。
