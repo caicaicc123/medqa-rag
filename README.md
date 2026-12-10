@@ -31,6 +31,21 @@
 
 该结果说明，领域 RAG 系统不能只分别优化检索模型和语言模型；LoRA 的训练数据必须显式覆盖推理阶段的证据上下文和引用行为。
 
+### Qwen2.5-7B 同口径评测待补
+
+以下矩阵保留 Qwen2.5-7B 的完整 cMedQA2 test 4,000 条评测位置。服务器 GPU 当前不具备稳定的独占资源，因此结果单元格暂时留空，表示**尚未运行**，不能当作 0、N/A 或性能未提升。
+
+| 7B实验配置 | RAG | LoRA | 回答非空率 | ROUGE-L | Citation Precision | Citation Recall | Citation F1 | 无有效引用率 | 平均生成延迟 |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen2.5-7B Base | 否 | 无 |  |  |  |  |  |  |  |
+| Qwen2.5-7B + Medical LoRA | 否 | 普通LoRA |  |  |  |  |  |  |  |
+| Qwen2.5-7B + Naive RAG | Top-5 Dense | 无 |  |  |  |  |  |  |  |
+| Qwen2.5-7B + 多通道 RAG | Top-5 Dense + Lexical RRF | 无 |  |  |  |  |  |  |  |
+| Qwen2.5-7B + 多通道 RAG + 普通LoRA | Top-5 Dense + Lexical RRF | 普通LoRA |  |  |  |  |  |  |  |
+| Qwen2.5-7B + 多通道 RAG + RAG-aware LoRA | Top-5 Dense + Lexical RRF | RAG-aware LoRA |  |  |  |  |  |  |  |
+
+检索侧 Recall@1/5/10 与生成模型无关；正式补测时应复用相同索引和完整 4,000 条 test 问题，确保 7B 结果可以与 0.5B 对照。此前 v1.2 的 7B Naive RAG 结果基于较小评测集，不并入本表。
+
 > 医疗安全：项目内置了风险分级、避免确诊和处方、急症就医提示，但它仍不能替代医生诊断，也不能直接用于临床决策。
 
 ## 目录
