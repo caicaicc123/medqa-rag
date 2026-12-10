@@ -182,7 +182,11 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
             )
         except RetrievalUnavailable as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
-        rag_messages = build_rag_messages(request_messages, rag_hits)
+        rag_messages = build_rag_messages(
+            request_messages,
+            rag_hits,
+            compact=runtime_config.models[selected_model].rag_aware_lora,
+        )
         system_prompt = rag_messages[0]["content"]
         messages = rag_messages[1:]
     else:

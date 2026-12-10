@@ -70,6 +70,14 @@ def main() -> None:
         "--no-gradient-checkpointing",
         action="store_true",
     )
+    parser.add_argument(
+        "--compact-rag-prompt",
+        action="store_true",
+        help=(
+            "Use a short training prompt that preserves the question and all "
+            "five evidence blocks under the 512-token budget."
+        ),
+    )
     args = parser.parse_args()
 
     try:
@@ -154,35 +162,78 @@ def main() -> None:
             record = records[index]
             question = record["question"]
             answer = record["answer"]
+            citation_number = None
+            prompt_budget = max(1, args.max_seq_length - 32)
             if record["evidence"]:
-                messages = build_rag_messages(
-                    [{"role": "user", "content": question}],
-                    record["evidence"],
+                evidence = list(record["evidence"])
+                citation_number = index % len(evidence) + 1
+                evidence = (
+                    evidence[citation_number - 1 :]
+                    + evidence[: citation_number - 1]
                 )
-                answer = f"{answer.rstrip()} [1]"
+                for evidence_chars in (80, 64, 48, 32, 24, 16):
+                    messages = build_rag_messages(
+                        [{"role": "user", "content": question}],
+                        evidence,
+                        compact=args.compact_rag_prompt,
+                        max_chars_per_hit=evidence_chars,
+                    )
+                    prompt = tokenizer.apply_chat_template(
+                        messages,
+                        tokenize=False,
+                        add_generation_prompt=True,
+                    )
+                    prompt_ids = tokenizer(
+                        prompt,
+                        add_special_tokens=False,
+                    ).input_ids
+                    if len(prompt_ids) <= prompt_budget:
+                        break
             else:
                 messages = [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": question},
                 ]
-            prompt = tokenizer.apply_chat_template(
-                messages,
-                tokenize=False,
-                add_generation_prompt=True,
-            )
-            prompt_ids = tokenizer(
-                prompt,
-                add_special_tokens=False,
-            ).input_ids
+                prompt = tokenizer.apply_chat_template(
+                    messages,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+                prompt_ids = tokenizer(
+                    prompt,
+                    add_special_tokens=False,
+                ).input_ids
             answer_ids = tokenizer(
-                answer.strip() + tokenizer.eos_token,
+                answer.strip(),
                 add_special_tokens=False,
             ).input_ids
-            prompt_budget = max(1, args.max_seq_length - 16)
             if len(prompt_ids) > prompt_budget:
-                prompt_ids = prompt_ids[-prompt_budget:]
+                raise ValueError(
+                    "RAG prompt exceeds the reserved prompt budget: "
+                    f"{len(prompt_ids)} > {prompt_budget}"
+                )
             answer_budget = max(16, args.max_seq_length - len(prompt_ids))
-            answer_ids = answer_ids[:answer_budget]
+            if citation_number is not None:
+                citation_ids = tokenizer(
+                    f" [{citation_number}]",
+                    add_special_tokens=False,
+                ).input_ids
+                eos_ids = tokenizer(
+                    tokenizer.eos_token,
+                    add_special_tokens=False,
+                ).input_ids
+                content_budget = max(
+                    1,
+                    answer_budget - len(citation_ids) - len(eos_ids),
+                )
+                answer_ids = (
+                    answer_ids[:content_budget]
+                    + citation_ids
+                    + eos_ids
+                )
+            else:
+                answer_ids = answer_ids[:answer_budget]
+                answer_ids.append(tokenizer.eos_token_id)
             input_ids = prompt_ids + answer_ids
             labels = [-100] * len(prompt_ids) + answer_ids
             return {
@@ -329,6 +380,7 @@ def main() -> None:
         "max_steps": args.max_steps,
         "elapsed_seconds": elapsed,
         "train_metrics": result.metrics,
+        "compact_rag_prompt": args.compact_rag_prompt,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
     (output_dir / "training_summary.json").write_text(

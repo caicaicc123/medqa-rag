@@ -379,6 +379,11 @@ def main() -> None:
         choices=["eager", "sdpa"],
         default="sdpa",
     )
+    parser.add_argument(
+        "--compact-rag-prompt",
+        action="store_true",
+        help="Use the same compact prompt template as RAG-aware LoRA training.",
+    )
     parser.add_argument("--load-in-4bit", action="store_true")
     parser.add_argument("--cpu-offload-layers", type=int, default=0)
     parser.add_argument("--retrieval-only", action="store_true")
@@ -693,6 +698,7 @@ def main() -> None:
                         messages = build_rag_messages(
                             [{"role": "user", "content": case["question"]}],
                             evidence,
+                            compact=args.compact_rag_prompt,
                         )
                     prompt = tokenizer.apply_chat_template(
                         messages,
@@ -805,6 +811,7 @@ def main() -> None:
         "configuration": configuration,
         "model": None if args.retrieval_only else args.qwen_model_id,
         "adapter_path": args.adapter_path,
+        "compact_rag_prompt": args.compact_rag_prompt,
         "test_set": Path(args.cases).stem,
         "n_samples": len(details),
         "retrieval_top_k": args.top_k,

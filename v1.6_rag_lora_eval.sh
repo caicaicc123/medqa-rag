@@ -28,6 +28,7 @@ mkdir -p "$OUTPUT_DIR"
   --qwen-model-id "$QWEN_MODEL_ID" \
   --device "$DEVICE" \
   --attn-implementation "$ATTN_IMPLEMENTATION" \
+  --compact-rag-prompt \
   --max-new-tokens "$MAX_NEW_TOKENS" \
   --version v1.6.0-rag-aware-lora \
   --output "$OUTPUT_DIR/predictions.jsonl" \

@@ -28,6 +28,7 @@ class ModelProfile(BaseModel):
     model_path: str
     adapter_path: str = ""
     adapter_required: bool = False
+    rag_aware_lora: bool = False
     device: str = "auto"
     dtype: str = "float16"
     attn_implementation: str = "sdpa"

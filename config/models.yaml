@@ -25,8 +25,9 @@ models:
     description: 用于本机开发调试，适合 4 GB 左右显存或 CPU 演示
     model_id: Qwen/Qwen2.5-0.5B-Instruct
     model_path: ${MEDICAL_MODEL_ROOT:-D:/Medical_QA/models}/Qwen2.5-0.5B-Instruct
-    adapter_path: ${MEDICAL_OUTPUT_ROOT:-D:/Medical_QA/outputs}/qwen2.5-0.5b-medical-lora
+    adapter_path: ${MEDICAL_OUTPUT_ROOT:-D:/Medical_QA/outputs}/qwen2.5-0.5b-medical-rag-lora
     adapter_required: false
+    rag_aware_lora: true
     device: auto
     dtype: float16
     attn_implementation: sdpa
@@ -48,6 +49,7 @@ models:
     model_path: ${MEDICAL_MODEL_ROOT:-D:/Medical_QA/models}/Qwen2.5-7B-Instruct
     adapter_path: ${MEDICAL_OUTPUT_ROOT:-D:/Medical_QA/outputs}/qwen2.5-7b-medical-lora
     adapter_required: false
+    rag_aware_lora: false
     device: auto
     dtype: bfloat16
     attn_implementation: sdpa

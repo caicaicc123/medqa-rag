@@ -44,5 +44,6 @@ fi
   --num-train-epochs "$NUM_EPOCHS" \
   --max-steps "$MAX_STEPS" \
   --save-steps "$SAVE_STEPS" \
+  --compact-rag-prompt \
   --no-gradient-checkpointing \
   "${EXTRA_ARGS[@]}"
