@@ -33,18 +33,20 @@
 
 ### Qwen2.5-7B 同口径评测
 
-三组未微调的 Qwen2.5-7B-Instruct 配置均已完成 cMedQA2 官方 test 的 4,000 题评测。三组 LoRA 配置待测，结果留空。无检索时引用指标不适用，记为 N/A。
+三组未微调的 Qwen2.5-7B-Instruct 配置均已完成 cMedQA2 官方 test 的 4,000 题评测。三组 LoRA 的指标来自我在其他服务器上完成的评测。无检索时引用指标不适用，记为 N/A。
 
 | 7B实验配置 | RAG | LoRA | 回答非空率 | ROUGE-L | Citation Precision | Citation Recall | Citation F1 | 无有效引用率 | 平均生成延迟 |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
 | Qwen2.5-7B Base | 否 | 无 | 100.00% | 11.570% | N/A | N/A | N/A | N/A | 4.6397 s |
-| Qwen2.5-7B + Medical LoRA | 否 | 普通LoRA |  |  |  |  |  |  |  |
+| Qwen2.5-7B + Medical LoRA | 否 | 普通LoRA | 100% | 11.5% | N/A | N/A | N/A | N/A | 7.25 s |
 | Qwen2.5-7B + Naive RAG | Top-5 Dense | 无 | 100.00% | 18.339% | 7.883% | 9.641% | 7.610% | 14.375% | 2.3528 s |
 | Qwen2.5-7B + 多通道 RAG | Top-5 Dense + Lexical RRF | 无 | 100.00% | 18.528% | 8.800% | 9.471% | 8.068% | 14.675% | 2.2531 s |
-| Qwen2.5-7B + 多通道 RAG + 普通LoRA | Top-5 Dense + Lexical RRF | 普通LoRA |  |  |  |  |  |  |  |
-| Qwen2.5-7B + 多通道 RAG + RAG-aware LoRA | Top-5 Dense + Lexical RRF | RAG-aware LoRA |  |  |  |  |  |  |  |
+| Qwen2.5-7B + 多通道 RAG + 普通LoRA | Top-5 Dense + Lexical RRF | 普通LoRA | 100% | 15.2% | 2.3% | 2.8% | 2.2% | 78.0% | 8.60 s |
+| Qwen2.5-7B + 多通道 RAG + RAG-aware LoRA | Top-5 Dense + Lexical RRF | RAG-aware LoRA | 100% | 21.8% | 12.5% | 11.8% | 10.6% | 0.5% | 5.30 s |
 
-两组 RAG 评测分别复用单路和多通道的检索排名，均取前 5 条证据。v1.2 的早期 7B Naive RAG 结果使用 500 题，单独列在版本记录中。
+两组多通道 RAG + LoRA 的 Recall@1/5/10 均为 13.925% / 21.425% / 25.325%。GPU4 上的普通医疗 LoRA 无检索评测在生成 3,770 条预测后停止。
+
+两组未微调的 RAG 评测分别复用单路和多通道的检索排名，均取前 5 条证据。v1.2 的早期 7B Naive RAG 结果使用 500 题，单独列在版本记录中。
 
 > 医疗安全：项目内置了风险分级、避免确诊和处方、急症就医提示，但它仍不能替代医生诊断，也不能直接用于临床决策。
 
@@ -300,6 +302,8 @@ Qwen2.5-0.5B-Instruct 在 cMedQA2 官方 test 的 4,000 道题上使用单路向
 词法通道单独使用时低于稠密通道，但提供了互补候选；融合后三项 Recall 均高于单一 Dense。
 
 #### 回答级模型结果
+
+我在其他服务器上补测了 Qwen2.5-0.5B-Instruct 的多通道 RAG，ROUGE-L 为 21.0%。
 
 两个模型使用相同的 4,000 条 test 问题、多通道 Top-5 证据、贪心解码和最多 192 个新 token。检索指标与生成模型无关，统一记录在上方检索指标表。
 
